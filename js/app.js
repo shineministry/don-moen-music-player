@@ -118,9 +118,27 @@ function coverStyle(id) {
   const hue = hueOf(id);
   return "background:linear-gradient(135deg,hsl(" + hue + " 55% 45%),hsl(" + ((hue + 50) % 360) + " 60% 20%))";
 }
+// These recordings are compilations, so their video thumbnails serve as cover art.
+const COVER_VIDEOS = {
+  "don moen best morning worship songs 2026 playlist gospel songs": "1ybTiOVDhLQ",
+  "don moen live concert": "COTxChxsRWs",
+  "don moen nonstop praise and worship playlist donmoentv": "Kp-XfPtsReI"
+};
+function coverKey(value) {
+  return String(value || "").toLowerCase().replace(/\.mp3$/, "").replace(/\(youtube\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function artworkFor(song) {
+  if (!song) return null;
+  const video = COVER_VIDEOS[coverKey(song.title)] || COVER_VIDEOS[coverKey(song.id)];
+  return video ? "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg" : null;
+}
 function coverHTML(song, size) {
   if (!song) return icon("note", size || 20);
-  return '<div class="cover" style="' + coverStyle(song.id) + '">' + icon("note", Math.round((size || 40) * 0.5)) + "</div>";
+  const artwork = artworkFor(song);
+  return '<div class="cover" style="' + coverStyle(song.id) + ';position:relative;overflow:hidden">' +
+    icon("note", Math.round((size || 40) * 0.5)) +
+    (artwork ? '<img src="' + esc(artwork) + '" alt="' + esc(song.title) + ' cover" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">' : "") +
+    "</div>";
 }
 
 /* ================= persistence ================= */
@@ -418,8 +436,9 @@ function updateMediaSession() {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: song.title,
-      artist: song.artist || "Unknown artist",
-      album: song.album || "Don Moen Music Player"
+      artist: song.artist || (artworkFor(song) ? "Don Moen" : "Unknown artist"),
+      album: song.album || "Don Moen Music Player",
+      artwork: artworkFor(song) ? [{ src: artworkFor(song), sizes: "480x360", type: "image/jpeg" }] : []
     });
     navigator.mediaSession.setActionHandler("play", () => audio.play());
     navigator.mediaSession.setActionHandler("pause", () => audio.pause());

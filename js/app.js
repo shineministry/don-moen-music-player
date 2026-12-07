@@ -130,7 +130,7 @@ function coverKey(value) {
 function artworkFor(song) {
   if (!song) return null;
   const video = COVER_VIDEOS[coverKey(song.title)] || COVER_VIDEOS[coverKey(song.id)];
-  return video ? "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg" : null;
+  return video ? new URL("assets/covers/" + video + ".jpg", document.baseURI).href : null;
 }
 function coverHTML(song, size) {
   if (!song) return icon("note", size || 20);
@@ -438,7 +438,7 @@ function updateMediaSession() {
       title: song.title,
       artist: song.artist || (artworkFor(song) ? "Don Moen" : "Unknown artist"),
       album: song.album || "Don Moen Music Player",
-      artwork: artworkFor(song) ? [{ src: artworkFor(song), sizes: "480x360", type: "image/jpeg" }] : []
+      artwork: artworkFor(song) ? [{ src: artworkFor(song), sizes: "512x512", type: "image/jpeg" }] : []
     });
     navigator.mediaSession.setActionHandler("play", () => audio.play());
     navigator.mediaSession.setActionHandler("pause", () => audio.pause());

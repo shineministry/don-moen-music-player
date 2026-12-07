@@ -9,7 +9,7 @@
      into the audio cache — see CACHE_ALL handling below.
    ========================================================= */
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v4"; // artwork update; retain existing audio and API caches
+const SHELL_CACHE = "dmp-shell-v5"; // artwork update; retain existing audio and API caches
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -21,7 +21,10 @@ const SHELL_ASSETS = [
   "js/config.js",
   "js/idb.js",
   "js/store.js",
-  "js/app.js"
+  "js/app.js",
+  "assets/covers/1ybTiOVDhLQ.jpg",
+  "assets/covers/COTxChxsRWs.jpg",
+  "assets/covers/Kp-XfPtsReI.jpg"
 ];
 
 self.addEventListener("install", (event) => {
@@ -346,19 +349,6 @@ self.addEventListener("fetch", (event) => {
   if (isApiDataRequest(url)) {
     // cross-origin Worker API: network-first, cache fallback (offline)
     event.respondWith(apiHandler(req, url).catch(() => fetch(req)));
-    return;
-  }
-  // Keep these three public cover images available after first successful load.
-  if (req.destination === "image" && url.origin === "https://i.ytimg.com" &&
-      /^\/vi\/(1ybTiOVDhLQ|COTxChxsRWs|Kp-XfPtsReI)\/hqdefault\.jpg$/.test(url.pathname)) {
-    event.respondWith((async () => {
-      const cache = await caches.open(SHELL_CACHE);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      const fresh = await fetch(req);
-      if (fresh.ok || fresh.type === "opaque") await cache.put(req, fresh.clone()).catch(() => {});
-      return fresh;
-    })());
     return;
   }
   if (sameOrigin) event.respondWith(shellHandler(req));

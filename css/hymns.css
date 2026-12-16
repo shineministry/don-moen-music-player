@@ -159,3 +159,8 @@ button:disabled { opacity: .48; cursor: default; }
 @media (max-height: 460px) {
   .detail-cover { width: min(100%, 9rem, 28vh); }
 }
+
+#hall[aria-pressed="true"], #detail-hall[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

@@ -1329,3 +1329,7 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
   white-space: nowrap;
 }
 .hymns-link:hover { text-decoration: underline; }
+
+.hall-toggle { min-height: 38px; white-space: nowrap; border: 1px solid #535353; }
+.hero > .hall-toggle { margin: 0 0 .85rem; }
+.hall-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green); }

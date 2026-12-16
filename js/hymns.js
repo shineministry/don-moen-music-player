@@ -87,17 +87,20 @@
   // native media element throughout the queue, including source changes.
   const nativeMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const elements = nativeMobile ? [new Audio()] : [new Audio(), new Audio()];
-  const decks = elements.map(audio => {
+  function createDeck() {
+    const audio = new Audio();
     audio.crossOrigin = "anonymous";
     audio.preload = "auto";
     audio.volume = FADE;
     const canFade = audio.volume === FADE;
     audio.volume = 1;
     return { audio, canFade, hymn: null, gain: null, url: "", direct: false, failed: false };
-  });
-
+  }
+  const decks = nativeMobile ? [createDeck()] : [createDeck(), createDeck()];
+  const hallButtons = [byId("hall"), byId("detail-hall")];
+  let hallEnabled = Boolean(ConcertHall.AudioContext && ConcertHall.enabled());
   let context;
+  let hall;
   let active;
   let standby = decks[0];
   let order = [];
@@ -247,17 +250,57 @@
   }
 
   function unlockAudio() {
-    if (nativeMobile) return;
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!context && AudioContext) {
-      context = new AudioContext();
+    if (nativeMobile && !hallEnabled) return;
+    if (!context && ConcertHall.AudioContext) {
+      context = new ConcertHall.AudioContext();
+      hall = ConcertHall.create(context);
+      hall.setEnabled(hallEnabled);
       for (const deck of decks) {
         deck.gain = context.createGain();
-        deck.gain.gain.value = 0;
-        context.createMediaElementSource(deck.audio).connect(deck.gain).connect(context.destination);
+        deck.gain.gain.value = deck.clipped ? 1 : 0;
+        context.createMediaElementSource(deck.audio).connect(deck.gain).connect(hall.input);
       }
     }
     if (context?.state !== "running") context?.resume().catch(() => {});
+  }
+
+  function renderHallButtons() {
+    for (const button of hallButtons) {
+      button.disabled = !ConcertHall.AudioContext;
+      button.setAttribute("aria-pressed", String(hallEnabled));
+    }
+  }
+
+  function toggleHall() {
+    hallEnabled = !hallEnabled;
+    ConcertHall.remember(hallEnabled);
+    renderHallButtons();
+    if (nativeMobile && !hallEnabled && context) {
+      // A media element connected to Web Audio stays routed there, even
+      // after disconnecting its source node. Restore a native element.
+      const previous = active;
+      const position = previous ? previous.audio.currentTime - previous.start : 0;
+      const wasPlaying = previous && !paused;
+      previous?.audio.pause();
+      const nativeDeck = createDeck();
+      decks[0] = nativeDeck;
+      bindDeck(nativeDeck);
+      active = previous ? nativeDeck : undefined;
+      standby = nativeDeck;
+      context.close().catch(() => {});
+      context = hall = undefined;
+      if (previous) {
+        prepare(nativeDeck, previous.hymn, previous.direct);
+        nativeDeck.audio.currentTime = Math.max(nativeDeck.start,
+          Math.min(endAt(nativeDeck) - 0.1, nativeDeck.start + position));
+        if (wasPlaying) startAudio(nativeDeck);
+        else renderPlayer();
+      }
+    } else {
+      unlockAudio();
+      hall?.setEnabled(hallEnabled);
+      tick();
+    }
   }
 
   function renderPlayer() {
@@ -337,6 +380,7 @@
       return;
     }
     renderSeek(elapsed);
+    if (active.clipped) return;
     if (audio.seeking || audio.paused || audio.readyState < 3 || elapsed < 0) {
       setGain(active, 0);
     } else if (remaining <= FADE) {
@@ -362,6 +406,10 @@
     deck.start = clipped ? 0 : hymn.start;
     deck.end = clipped ? hymn.end - hymn.start : hymn.end;
     deck.clipped = clipped;
+    if (deck.gain && clipped) {
+      deck.gain.gain.cancelScheduledValues(context.currentTime);
+      deck.gain.gain.value = 1;
+    }
     if (deck.url !== url || deck.direct !== direct || deck.failed || audio.error) {
       deck.url = url;
       deck.direct = direct;
@@ -507,7 +555,7 @@
     prepareNext();
   }
 
-  for (const deck of decks) {
+  function bindDeck(deck) {
     deck.audio.addEventListener("timeupdate", () => {
       if (deck !== active) return;
       tick();
@@ -537,6 +585,9 @@
     });
   }
 
+  decks.forEach(bindDeck);
+  renderHallButtons();
+  hallButtons.forEach(button => button.addEventListener("click", toggleHall));
   renderCollections();
   play.addEventListener("click", toggle);
   restart.addEventListener("click", () => { if (resumePoint) resumeHymn(true); });

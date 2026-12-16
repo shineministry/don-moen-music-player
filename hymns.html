@@ -8,10 +8,11 @@
   <meta name="apple-mobile-web-app-title" content="Don Moen">
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
-  <link rel="stylesheet" href="css/hymns.css?v=14">
+  <link rel="stylesheet" href="css/hymns.css?v=18">
   <script defer src="js/config.js"></script>
   <script defer src="js/store.js"></script>
-  <script defer src="js/hymns.js?v=17"></script>
+  <script defer src="js/concert-hall.js"></script>
+  <script defer src="js/hymns.js?v=18"></script>
 </head>
 <body>
   <main>
@@ -22,6 +23,7 @@
         <button id="play" class="primary" type="button" disabled>Play Collection</button>
         <button id="shuffle" type="button" disabled>Shuffle Now</button>
         <button id="restart" type="button" hidden>Start Over</button>
+        <button id="hall" type="button" aria-pressed="false">Concert Hall</button>
       </div>
       <p class="hint">The play order shuffles automatically every hour.</p>
     </header>
@@ -56,6 +58,7 @@
       <button id="detail-shuffle" type="button">Shuffle Now</button>
       <button id="detail-play" class="primary" type="button">Play</button>
       <button id="detail-next" type="button">Next</button>
+      <button id="detail-hall" type="button" aria-pressed="false">Concert Hall</button>
     </div>
     <p id="detail-status" role="status"></p>
   </dialog>

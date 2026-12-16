@@ -73,7 +73,10 @@ function setIco(btn, name, size) {
 try {
   if (navigator.audioSession) navigator.audioSession.type = "playback";
 } catch { /* Older browsers use their default media session. */ }
-const audio = $("#audio");
+let audio = $("#audio");
+let concertHallEnabled = Boolean(ConcertHall.AudioContext && ConcertHall.enabled());
+let hallContext;
+const hallUnavailable = new WeakSet();
 const state = {
   songs: [],
   queue: [],
@@ -221,6 +224,74 @@ async function resolveUrl(song) {
   throw new Error("unknown song source");
 }
 
+function canProcessHall(song) {
+  if (!song || hallUnavailable.has(song)) return false;
+  if (song.source === "local" || song.source === "cloud") return true;
+  try {
+    return song.source === "url" && new URL(song.url, document.baseURI).origin === location.origin;
+  } catch { return false; }
+}
+
+function setHallAudioPath(song) {
+  const useHall = concertHallEnabled && canProcessHall(song);
+  if (Boolean(hallContext) === useHall) {
+    if (hallContext?.state !== "running") hallContext?.resume().catch(() => {});
+    return false;
+  }
+  const old = audio;
+  const replacement = old.cloneNode(false);
+  replacement.removeAttribute("src");
+  replacement.removeAttribute("crossorigin");
+  if (useHall) {
+    replacement.crossOrigin = "anonymous";
+    hallContext = new ConcertHall.AudioContext();
+    const hall = ConcertHall.create(hallContext);
+    hall.setEnabled(true);
+    hallContext.createMediaElementSource(replacement).connect(hall.input);
+    hallContext.resume().catch(() => {});
+  } else {
+    hallContext.close().catch(() => {});
+    hallContext = undefined;
+  }
+  audio = replacement;
+  old.pause();
+  old.replaceWith(audio);
+  audio.volume = state.volume;
+  audio.muted = state.muted;
+  bindAudioEvents();
+  return true;
+}
+
+function renderHallButtons() {
+  $$("[data-concert-hall]").forEach(button => {
+    button.disabled = !ConcertHall.AudioContext;
+    button.setAttribute("aria-pressed", String(concertHallEnabled));
+  });
+}
+
+function toggleConcertHall() {
+  concertHallEnabled = !concertHallEnabled;
+  ConcertHall.remember(concertHallEnabled);
+  renderHallButtons();
+  const song = currentSong();
+  const source = audio.src;
+  const position = pendingSeek || audio.currentTime || 0;
+  const wasPlaying = !audio.paused;
+  if (concertHallEnabled && song && !canProcessHall(song)) {
+    toast("Concert Hall is unavailable for this audio link.");
+    return;
+  }
+  if (!setHallAudioPath(song) || !source) return;
+  pendingSeek = position;
+  switching = true;
+  audio.src = source;
+  if (wasPlaying) {
+    audio.play().catch(error => handlePlaybackFailure(playbackRequest, error, position));
+  } else {
+    renderPlayer();
+  }
+}
+
 async function playAt(i, startAt, attempt = 0, direct = false) {
   if (i < 0 || i >= state.queue.length) return;
   const song = getSong(state.queue[i]);
@@ -238,6 +309,7 @@ async function playAt(i, startAt, attempt = 0, direct = false) {
   state.progress = null;
   switching = true; // don't let the old track's pause event save bogus progress
   pendingSeek = startAt || 0;
+  setHallAudioPath(song);
   renderPlayer();
   renderContent();
   renderRight();
@@ -263,6 +335,11 @@ function handlePlaybackFailure(request, error, startAt) {
   request.failed = true;
   const { song, attempt, direct } = request;
   const blocked = error?.name === "NotAllowedError";
+  if (!blocked && hallContext && (audio.error || error?.name === "NotSupportedError")) {
+    hallUnavailable.add(song);
+    playAt(state.index, pendingSeek || startAt || audio.currentTime || 0, attempt, direct);
+    return;
+  }
   if (!blocked && attempt < 2) {
     const position = pendingSeek || startAt || audio.currentTime || 0;
     const retryDirect = direct || (song.source === "cloud" && navigator.onLine &&
@@ -307,6 +384,7 @@ function togglePlay() {
       playAt(state.index, state.position || 0);
       return;
     }
+    if (hallContext?.state !== "running") hallContext?.resume().catch(() => {});
     audio.play().catch(e => toast("Playback blocked: " + e.message, "error"));
   } else {
     audio.pause();
@@ -403,41 +481,48 @@ function resumePlay(fromStart) {
 
 /* ================= audio events ================= */
 audio.volume = state.volume;
-audio.addEventListener("loadedmetadata", () => {
-  if (pendingSeek > 0 && isFinite(audio.duration)) {
-    audio.currentTime = Math.min(pendingSeek, Math.max(0, audio.duration - 0.35));
-    pendingSeek = 0;
-  }
-  const song = currentSong();
-  if (song && isFinite(audio.duration) && audio.duration > 0 && Math.abs((song.duration || 0) - audio.duration) > 1) {
-    song.duration = audio.duration;
-    persist(false);
+function bindAudioEvents() {
+  const element = audio;
+  const listen = (event, handler) => {
+    element.addEventListener(event, () => { if (element === audio) handler(); });
+  };
+  listen("loadedmetadata", () => {
+    if (pendingSeek > 0 && isFinite(audio.duration)) {
+      audio.currentTime = Math.min(pendingSeek, Math.max(0, audio.duration - 0.35));
+      pendingSeek = 0;
+    }
+    const song = currentSong();
+    if (song && isFinite(audio.duration) && audio.duration > 0 && Math.abs((song.duration || 0) - audio.duration) > 1) {
+      song.duration = audio.duration;
+      persist(false);
+      renderContent();
+    }
+    updateProgressUI();
+  });
+  listen("timeupdate", () => {
+    if (!seeking) updateProgressUI();
+    saveProgress(false);
+  });
+  listen("play", () => {
+    renderPlayer();
     renderContent();
-  }
-  updateProgressUI();
-});
-audio.addEventListener("timeupdate", () => {
-  if (!seeking) updateProgressUI();
-  saveProgress(false);
-});
-audio.addEventListener("play", () => {
-  renderPlayer();
-  renderContent();
-  updateMediaSession();
-  document.title = (currentSong() ? currentSong().title + " • " : "") + "Don Moen Music Player";
-});
-audio.addEventListener("playing", () => { switching = false; });
-audio.addEventListener("pause", () => {
-  renderPlayer();
-  renderContent();
-  if (!audio.ended && !switching) saveProgress(true);
-  scheduleSync();
-  document.title = "Don Moen Music Player";
-});
-audio.addEventListener("ended", () => nextTrack(true));
-audio.addEventListener("error", () => {
-  if (audio.error) handlePlaybackFailure(playbackRequest, audio.error);
-});
+    updateMediaSession();
+    document.title = (currentSong() ? currentSong().title + " • " : "") + "Don Moen Music Player";
+  });
+  listen("playing", () => { switching = false; });
+  listen("pause", () => {
+    renderPlayer();
+    renderContent();
+    if (!audio.ended && !switching) saveProgress(true);
+    scheduleSync();
+    document.title = "Don Moen Music Player";
+  });
+  listen("ended", () => nextTrack(true));
+  listen("error", () => {
+    if (audio.error) handlePlaybackFailure(playbackRequest, audio.error);
+  });
+}
+bindAudioEvents();
 
 function updateProgressUI() {
   const dur = isFinite(audio.duration) && audio.duration > 0
@@ -577,6 +662,7 @@ function homeHTML() {
   ).join("");
   return (
     '<section class="hero"><h1>' + greeting() + "</h1>" +
+      '<button class="btn-ghost hall-toggle" type="button" data-concert-hall aria-pressed="false">Concert Hall</button>' +
       '<div class="shortcuts">' + shortcuts + "</div></section>" +
     '<section class="section"><div class="section-head"><h2>Recently added</h2>' +
       '<button class="link-btn" data-view="all">Show all</button></div>' +
@@ -673,6 +759,7 @@ function renderContent() {
   else if (state.view === "queue") html = queueHTML();
   else html = homeHTML();
   c.innerHTML = html;
+  renderHallButtons();
   c.scrollTop = scroll;
 }
 
@@ -1125,6 +1212,9 @@ async function loadLocalState() {
 }
 
 function wireEvents() {
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-concert-hall]")) toggleConcertHall();
+  });
   /* --- navigation --- */
   document.addEventListener("click", (e) => {
     const viewBtn = e.target.closest("[data-view]");

@@ -69,6 +69,10 @@ function setIco(btn, name, size) {
 }
 
 /* ================= state ================= */
+// Declare playback before media starts so iOS uses its lock-screen audio session.
+try {
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+} catch { /* Older browsers use their default media session. */ }
 const audio = $("#audio");
 const state = {
   songs: [],

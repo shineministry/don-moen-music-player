@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  // Declare playback before media starts so iOS uses its lock-screen audio session.
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
+  } catch { /* Older browsers use their default media session. */ }
+
   const FADE = 0.5;
   const HOUR = 60 * 60 * 1000;
   const seconds = stamp => stamp.split(":").reduce((total, part) => total * 60 + Number(part), 0);
@@ -74,10 +79,18 @@
   const progress = byId("progress");
   const status = byId("status");
   const nowCover = byId("now-cover");
-  const decks = [new Audio(), new Audio()].map(audio => {
+  // iOS can suspend Web Audio when the screen locks. Keep one activated
+  // native media element throughout the queue, including source changes.
+  const nativeMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const elements = nativeMobile ? [new Audio()] : [new Audio(), new Audio()];
+  const decks = elements.map(audio => {
     audio.crossOrigin = "anonymous";
     audio.preload = "auto";
-    return { audio, hymn: null, gain: null, url: "", direct: false, failed: false };
+    audio.volume = FADE;
+    const canFade = audio.volume === FADE;
+    audio.volume = 1;
+    return { audio, canFade, hymn: null, gain: null, url: "", direct: false, failed: false };
   });
 
   let context;
@@ -126,6 +139,7 @@
   }
 
   function unlockAudio() {
+    if (nativeMobile) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!context && AudioContext) {
       context = new AudioContext();
@@ -165,7 +179,7 @@
 
   function setGain(deck, level, target, duration) {
     if (!deck.gain) {
-      deck.audio.volume = level;
+      if (deck.canFade) deck.audio.volume = level;
       return;
     }
     const now = context.currentTime;
@@ -223,12 +237,12 @@
 
   function prepareNext() {
     const nextHymn = upcoming[0];
-    if (active && nextHymn) prepare(standby, nextHymn);
+    if (active && standby !== active && nextHymn) prepare(standby, nextHymn);
   }
 
   function audioFailure(deck, id, error, previous) {
     if (id !== request || active !== deck) return;
-    if (previous && error?.name === "NotAllowedError") {
+    if (previous && previous !== deck && error?.name === "NotAllowedError") {
       // Some mobile browsers grant autoplay permission per element.
       loadHymn(deck.hymn, previous);
       return;
@@ -264,20 +278,22 @@
     const deck = reuse || standby;
     if (previous) {
       setGain(previous, 0);
-      previous.audio.pause();
+      // Keeping the element playing across a seek avoids losing its
+      // background playback permission between consecutive hymns.
+      if (previous !== deck || !nativeMobile) previous.audio.pause();
     }
     if (deck.hymn !== hymn || reuse || deck.failed || deck.audio.error ||
         Math.abs(deck.audio.currentTime - hymn.start) > 0.05) {
       prepare(deck, hymn);
     }
     active = deck;
-    standby = decks.find(item => item !== active);
+    standby = nativeMobile ? active : decks.find(item => item !== active);
     if (!shuffledAt) {
       shuffledAt = Date.now();
       scheduleShuffle();
     }
     progress.value = 0;
-    startAudio(deck, reuse ? undefined : previous);
+    startAudio(deck, reuse || previous === deck ? undefined : previous);
     prepareNext();
   }
 

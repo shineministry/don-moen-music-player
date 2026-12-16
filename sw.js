@@ -11,7 +11,7 @@
 importScripts("js/hymn-clip-response.js?v=2");
 
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v17";
+const SHELL_CACHE = "dmp-shell-v18";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -22,13 +22,14 @@ const SHELL_ASSETS = [
   "apple-touch-icon.png",
   "favicon-32.png",
   "hymns.html",
-  "css/hymns.css?v=14",
-  "js/hymns.js?v=17",
-  "css/styles.css",
+  "css/hymns.css?v=18",
+  "js/hymns.js?v=18",
+  "js/concert-hall.js",
+  "css/styles.css?v=18",
   "js/config.js",
   "js/idb.js",
   "js/store.js",
-  "js/app.js?v=9",
+  "js/app.js?v=18",
   "assets/covers/1ybTiOVDhLQ.jpg",
   "assets/covers/COTxChxsRWs.jpg",
   "assets/covers/Kp-XfPtsReI.jpg"

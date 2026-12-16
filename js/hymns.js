@@ -77,7 +77,7 @@
   const decks = [new Audio(), new Audio()].map(audio => {
     audio.crossOrigin = "anonymous";
     audio.preload = "auto";
-    return { audio, hymn: null, gain: null, url: "" };
+    return { audio, hymn: null, gain: null, url: "", direct: false, failed: false };
   });
 
   let context;
@@ -207,13 +207,17 @@
     }
   }
 
-  function prepare(deck, hymn) {
+  function prepare(deck, hymn, direct = false) {
     const { audio } = deck;
     deck.hymn = hymn;
-    if (deck.url !== hymn.collection.url) {
+    if (deck.url !== hymn.collection.url || deck.direct !== direct || deck.failed || audio.error) {
       deck.url = hymn.collection.url;
-      audio.src = deck.url;
+      deck.direct = direct;
+      const source = new URL(deck.url, document.baseURI);
+      if (direct) source.searchParams.set("dmp-retry", "1");
+      audio.src = source.href;
     }
+    deck.failed = false;
     audio.currentTime = hymn.start;
   }
 
@@ -229,11 +233,20 @@
       loadHymn(deck.hymn, previous);
       return;
     }
-    paused = true;
     setGain(deck, 0);
+    const blocked = error?.name === "NotAllowedError";
+    if (!blocked && !deck.direct && navigator.serviceWorker?.controller && navigator.onLine) {
+      const position = Math.max(deck.hymn.start, deck.audio.currentTime);
+      prepare(deck, deck.hymn, true);
+      deck.audio.currentTime = position;
+      startAudio(deck, previous);
+      return;
+    }
+    ++request;
+    paused = true;
+    deck.failed = !blocked;
     deck.audio.pause();
-    status.textContent = error?.name === "NotAllowedError"
-      ? "Tap Play to continue." : "This recording could not play. Tap Next or select a hymn.";
+    status.textContent = blocked ? "Tap Play to continue." : "This recording could not play. Tap Play to retry.";
     renderPlayer();
   }
 
@@ -253,7 +266,8 @@
       setGain(previous, 0);
       previous.audio.pause();
     }
-    if (deck.hymn !== hymn || reuse || Math.abs(deck.audio.currentTime - hymn.start) > 0.05) {
+    if (deck.hymn !== hymn || reuse || deck.failed || deck.audio.error ||
+        Math.abs(deck.audio.currentTime - hymn.start) > 0.05) {
       prepare(deck, hymn);
     }
     active = deck;
@@ -281,6 +295,7 @@
       upcoming = order.slice();
       loadHymn(upcoming.shift());
     } else if (paused) {
+      if (active.failed || active.audio.error) prepare(active, active.hymn);
       startAudio(active);
     } else {
       ++request;

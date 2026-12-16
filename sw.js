@@ -9,7 +9,7 @@
      into the audio cache — see CACHE_ALL handling below.
    ========================================================= */
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v6";
+const SHELL_CACHE = "dmp-shell-v7";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -140,7 +140,10 @@ async function audioHandler(event, req, url) {
 
   if (!cached) {
     const range = req.headers.get("Range");
-    const startsAtBeginning = !range || /^bytes=(0?)-/.test(range) || /^bytes=-/.test(range);
+    // Preserve bounded and suffix requests. Safari probes with bytes=0-1
+    // and rejects media if that request gets a full 200 response.
+    if (range && !/^bytes=\d+-$/i.test(range.trim())) return fetch(req);
+    const startsAtBeginning = !range || /^bytes=0-$/i.test(range.trim());
 
     if (startsAtBeginning) {
       // A background fill may already be downloading this song — let the
@@ -166,7 +169,7 @@ async function audioHandler(event, req, url) {
   try {
     return await sliceCached(key, cached, req.headers.get("Range"));
   } catch (e) {
-    return cached;
+    return fetch(req);
   }
 }
 
@@ -342,6 +345,7 @@ self.addEventListener("fetch", (event) => {
   const sameOrigin = url.origin === self.location.origin;
 
   if (isAudioRequest(req, url)) {
+    if (url.searchParams.get("dmp-retry") === "1") return;
     // Same-origin AND cross-origin audio (R2 Worker) both get cached
     // + range-sliced. If the cross-origin fetch itself fails (no CORS),
     // fall back to a plain pass-through so playback still works.

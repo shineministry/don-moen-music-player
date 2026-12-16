@@ -184,6 +184,7 @@
     const target = Math.max(start, Math.min(endAt(active) - 0.1, start + position));
     active.audio.currentTime = target;
     renderSeek(target - start);
+    syncMediaPosition(target - start);
   }
 
   function unlockAudio() {
@@ -227,7 +228,26 @@
         artwork: [{ src: new URL(cover(hymn.collection), document.baseURI).href, sizes: "512x512", type: "image/jpeg" }]
       });
       navigator.mediaSession.playbackState = paused ? "paused" : "playing";
+      syncMediaPosition();
     }
+  }
+
+  function syncMediaPosition(elapsed) {
+    const session = navigator.mediaSession;
+    if (!active || typeof session?.setPositionState !== "function") return;
+    const { audio, hymn } = active;
+    const duration = endAt(active) - hymn.start;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const position = elapsed ?? audio.currentTime - hymn.start;
+    session.setPositionState({
+      duration,
+      position: Math.max(0, Math.min(duration, position)),
+      playbackRate: audio.playbackRate || 1
+    });
+  }
+
+  function seekRelative(offset) {
+    if (active) seekWithinHymn(active.audio.currentTime - active.hymn.start + offset);
   }
 
   function setGain(deck, level, target, duration) {
@@ -404,7 +424,14 @@
   }
 
   for (const deck of decks) {
-    deck.audio.addEventListener("timeupdate", () => { if (deck === active) tick(); });
+    deck.audio.addEventListener("timeupdate", () => {
+      if (deck !== active) return;
+      tick();
+      syncMediaPosition();
+    });
+    for (const event of ["loadedmetadata", "seeked", "ratechange"]) {
+      deck.audio.addEventListener(event, () => { if (deck === active) syncMediaPosition(); });
+    }
     deck.audio.addEventListener("ended", () => { if (deck === active && !paused) advance(); });
     deck.audio.addEventListener("playing", () => {
       if (deck !== active || paused) return;
@@ -460,7 +487,10 @@
     for (const [action, handler] of [
       ["play", () => { if (paused && active) toggle(); }],
       ["pause", () => { if (!paused) toggle(); }],
-      ["nexttrack", advance]
+      ["nexttrack", advance],
+      ["seekto", ({ seekTime }) => seekWithinHymn(seekTime)],
+      ["seekbackward", ({ seekOffset }) => seekRelative(-(seekOffset ?? 10))],
+      ["seekforward", ({ seekOffset }) => seekRelative(seekOffset ?? 10)]
     ]) {
       try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* optional platform control */ }
     }

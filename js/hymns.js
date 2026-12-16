@@ -6,7 +6,7 @@
     if (navigator.audioSession) navigator.audioSession.type = "playback";
   } catch { /* Older browsers use their default media session. */ }
 
-  const FADE = 0.5;
+  const FADE = 1.25;
   const HOUR = 60 * 60 * 1000;
   const PROGRESS_KEY = "dmp:hymn-progress:v1";
   const seconds = stamp => stamp.split(":").reduce((total, part) => total * 60 + Number(part), 0);
@@ -310,6 +310,7 @@
   }
 
   function setGain(deck, level, target, duration) {
+    if (deck.clipped) return; // Native clips already contain both fades.
     if (!deck.gain) {
       if (deck.canFade) deck.audio.volume = level;
       return;

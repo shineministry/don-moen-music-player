@@ -5,10 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141811">
   <title>Don Moen Hymn Collection</title>
+  <meta name="apple-mobile-web-app-title" content="Don Moen">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
   <link rel="stylesheet" href="css/hymns.css?v=14">
   <script defer src="js/config.js"></script>
   <script defer src="js/store.js"></script>
-  <script defer src="js/hymns.js?v=13"></script>
+  <script defer src="js/hymns.js?v=15"></script>
 </head>
 <body>
   <main>
@@ -18,6 +21,7 @@
       <div class="actions">
         <button id="play" class="primary" type="button" disabled>Play Collection</button>
         <button id="shuffle" type="button" disabled>Shuffle Now</button>
+        <button id="restart" type="button" hidden>Start Over</button>
       </div>
       <p class="hint">The play order shuffles automatically every hour.</p>
     </header>

@@ -8,8 +8,10 @@
    • Pages can ask (postMessage) to pre-download all songs
      into the audio cache — see CACHE_ALL handling below.
    ========================================================= */
+importScripts("js/hymn-clip-response.js?v=1");
+
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v12";
+const SHELL_CACHE = "dmp-shell-v13";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -19,7 +21,7 @@ const SHELL_ASSETS = [
   "index.html",
   "hymns.html",
   "css/hymns.css?v=10",
-  "js/hymns.js?v=12",
+  "js/hymns.js?v=13",
   "css/styles.css",
   "js/config.js",
   "js/idb.js",
@@ -339,10 +341,15 @@ async function shellHandler(req) {
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
-
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
+  if (sameOrigin && url.pathname.startsWith(HYMN_PREFIX) &&
+      (req.method === "GET" || req.method === "HEAD")) {
+    event.respondWith(handleHymnAudio(req, url.pathname.slice(HYMN_PREFIX.length))
+      .catch(() => new Response(null, { status: 502 })));
+    return;
+  }
+  if (req.method !== "GET") return;
 
   if (isAudioRequest(req, url)) {
     if (url.searchParams.get("dmp-retry") === "1") return;

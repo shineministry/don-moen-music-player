@@ -9,7 +9,7 @@
      into the audio cache — see CACHE_ALL handling below.
    ========================================================= */
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v8";
+const SHELL_CACHE = "dmp-shell-v9";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -19,12 +19,12 @@ const SHELL_ASSETS = [
   "index.html",
   "hymns.html",
   "css/hymns.css",
-  "js/hymns.js?v=8",
+  "js/hymns.js?v=9",
   "css/styles.css",
   "js/config.js",
   "js/idb.js",
   "js/store.js",
-  "js/app.js?v=8",
+  "js/app.js?v=9",
   "assets/covers/1ybTiOVDhLQ.jpg",
   "assets/covers/COTxChxsRWs.jpg",
   "assets/covers/Kp-XfPtsReI.jpg"

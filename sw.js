@@ -11,7 +11,7 @@
 importScripts("js/hymn-clip-response.js?v=1");
 
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v14";
+const SHELL_CACHE = "dmp-shell-v15";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -21,7 +21,7 @@ const SHELL_ASSETS = [
   "index.html",
   "hymns.html",
   "css/hymns.css?v=14",
-  "js/hymns.js?v=13",
+  "js/hymns.js?v=15",
   "css/styles.css",
   "js/config.js",
   "js/idb.js",

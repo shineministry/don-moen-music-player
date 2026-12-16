@@ -8,6 +8,7 @@
 
   const FADE = 0.5;
   const HOUR = 60 * 60 * 1000;
+  const PROGRESS_KEY = "dmp:hymn-progress:v1";
   const seconds = stamp => stamp.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   const collections = [
     {
@@ -76,6 +77,7 @@
   const transport = byId("transport");
   const next = byId("next");
   const shuffle = byId("shuffle");
+  const restart = byId("restart");
   const sliders = [byId("seek"), byId("detail-seek")];
   const playerDialog = byId("now-playing");
   const nowArt = byId("now-art");
@@ -106,6 +108,61 @@
   let request = 0;
   let scrubbing = null;
   let clipsReady = false;
+  let resumePoint;
+  let savedAt = 0;
+
+  const hymnKey = hymn => hymn.collection.video + ":" + hymn.start;
+
+  function saveHymnProgress(force = false) {
+    if (!active || active.audio.seeking || active.audio.readyState < 1) return;
+    const now = Date.now();
+    if (!force && now - savedAt < 3000) return;
+    const elapsed = active.audio.currentTime - active.start;
+    const duration = endAt(active) - active.start;
+    if (!Number.isFinite(elapsed) || duration <= 0) return;
+    const position = elapsed >= duration - 0.1 ? 0 : Math.max(0, elapsed);
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify({
+        hymn: hymnKey(active.hymn),
+        position,
+        upcoming: upcoming.map(hymnKey),
+        shuffledAt
+      }));
+      savedAt = now;
+    } catch { /* Playback is still available when browser storage is disabled. */ }
+  }
+
+  function readResumePoint() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+      const available = new Map(order.map(hymn => [hymnKey(hymn), hymn]));
+      const hymn = available.get(saved?.hymn);
+      if (!hymn || !Number.isFinite(saved.position) || saved.position < 0 ||
+          saved.position >= hymn.end - hymn.start) return null;
+      const queue = Array.isArray(saved.upcoming)
+        ? [...new Set(saved.upcoming)].map(key => available.get(key)).filter(item => item && item !== hymn)
+        : [];
+      const shuffleTime = Number(saved.shuffledAt);
+      return {
+        hymn, position: saved.position, upcoming: queue,
+        shuffledAt: shuffleTime > 0 && shuffleTime <= Date.now() ? shuffleTime : 0
+      };
+    } catch { return null; }
+  }
+
+  function resumeHymn(fromStart = false) {
+    const { hymn, position, upcoming: queue, shuffledAt: previousShuffle } = resumePoint;
+    unlockAudio();
+    upcoming = queue;
+    order = [hymn, ...queue, ...order.filter(item => item !== hymn && !queue.includes(item))];
+    if (previousShuffle && Date.now() - previousShuffle < HOUR) {
+      shuffledAt = previousShuffle;
+      scheduleShuffle();
+    } else {
+      shuffleUpcoming(hymn);
+    }
+    loadHymn(hymn, undefined, fromStart ? 0 : position);
+  }
 
   function renderCollections() {
     for (const collection of collections) {
@@ -186,6 +243,7 @@
     active.audio.currentTime = target;
     renderSeek(target - start);
     syncMediaPosition(target - start);
+    saveHymnProgress(true);
   }
 
   function unlockAudio() {
@@ -360,7 +418,7 @@
     tick();
   }
 
-  function loadHymn(hymn, reuse) {
+  function loadHymn(hymn, reuse, position = 0) {
     const previous = active;
     const deck = reuse || standby;
     if (previous) {
@@ -373,7 +431,13 @@
         Math.abs(deck.audio.currentTime - deck.start) > 0.05) {
       prepare(deck, hymn);
     }
+    if (position > 0) {
+      deck.audio.currentTime = Math.min(endAt(deck) - 0.1, deck.start + position);
+    }
     active = deck;
+    resumePoint = null;
+    restart.hidden = true;
+    savedAt = 0;
     standby = nativeMobile ? active : decks.find(item => item !== active);
     if (!shuffledAt) {
       shuffledAt = Date.now();
@@ -396,6 +460,10 @@
   function toggle() {
     unlockAudio();
     if (!active) {
+      if (resumePoint) {
+        resumeHymn();
+        return;
+      }
       upcoming = order.slice();
       loadHymn(upcoming.shift());
     } else if (paused) {
@@ -408,6 +476,7 @@
       active.audio.pause();
       setStatus("Paused");
       renderPlayer();
+      saveHymnProgress(true);
     }
   }
 
@@ -442,9 +511,14 @@
       if (deck !== active) return;
       tick();
       syncMediaPosition();
+      saveHymnProgress();
     });
     for (const event of ["loadedmetadata", "seeked", "ratechange"]) {
-      deck.audio.addEventListener(event, () => { if (deck === active) syncMediaPosition(); });
+      deck.audio.addEventListener(event, () => {
+        if (deck !== active) return;
+        syncMediaPosition();
+        if (event === "seeked") saveHymnProgress(true);
+      });
     }
     deck.audio.addEventListener("ended", () => { if (deck === active && !paused) advance(); });
     deck.audio.addEventListener("playing", () => {
@@ -452,6 +526,7 @@
       if (deck.audio.currentTime < deck.start) deck.audio.currentTime = deck.start;
       setStatus(deck.hymn.collection.title);
       tick();
+      saveHymnProgress(true);
     });
     for (const event of ["seeking", "waiting"]) {
       deck.audio.addEventListener(event, () => { if (deck === active) setGain(deck, 0); });
@@ -463,12 +538,18 @@
 
   renderCollections();
   play.addEventListener("click", toggle);
+  restart.addEventListener("click", () => { if (resumePoint) resumeHymn(true); });
   transport.addEventListener("click", toggle);
   next.addEventListener("click", () => { unlockAudio(); advance(); });
   function shuffleNow() {
     reshuffle();
-    if (!active) toggle();
-    else setStatus("Upcoming Hymns Shuffled");
+    if (!active) {
+      resumePoint = null;
+      toggle();
+    } else {
+      setStatus("Upcoming Hymns Shuffled");
+      saveHymnProgress(true);
+    }
   }
 
   shuffle.addEventListener("click", shuffleNow);
@@ -491,7 +572,9 @@
       if (active) renderSeek(active.audio.currentTime - active.start);
     });
   }
+  window.addEventListener("pagehide", () => saveHymnProgress(true));
   document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveHymnProgress(true);
     if (!document.hidden && shuffledAt && Date.now() - shuffledAt >= HOUR) reshuffle();
     tick();
   });
@@ -545,7 +628,14 @@
     for (const hymn of order) hymn.button.disabled = hymn.art.disabled = false;
     play.disabled = transport.disabled = shuffle.disabled = !order.length;
     const missing = collections.filter(collection => !collection.url);
-    status.textContent = missing.length ? missing.length + " of 3 recordings unavailable." : "30 Hymns Ready";
+    resumePoint = readResumePoint();
+    if (resumePoint) {
+      play.textContent = transport.textContent = "Resume";
+      restart.hidden = false;
+      status.textContent = resumePoint.hymn.title + " · Saved at " + clock(resumePoint.position);
+    } else {
+      status.textContent = missing.length ? missing.length + " of 3 recordings unavailable." : "30 Hymns Ready";
+    }
   }
   loadRecordings().catch(() => { status.textContent = "Could not load the recordings. Reload to try again."; });
 })();

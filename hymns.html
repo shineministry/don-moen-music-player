@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141811">
+  <title>Don Moen Hymn Collection</title>
+  <link rel="stylesheet" href="css/hymns.css">
+  <script defer src="js/config.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/hymns.js"></script>
+</head>
+<body>
+  <main>
+    <a class="back" href="./">← Music Player</a>
+    <header>
+      <h1>Don Moen Hymn Collection</h1>
+      <div class="actions">
+        <button id="play" class="primary" type="button" disabled>Play Collection</button>
+        <button id="shuffle" type="button" disabled>Shuffle Now</button>
+      </div>
+      <p class="hint">The play order shuffles automatically every hour.</p>
+    </header>
+    <div id="collections"></div>
+  </main>
+
+  <aside class="player" aria-label="Hymn player">
+    <img id="now-cover" height="52" width="52" alt="" hidden>
+    <div class="now">
+      <strong id="now-title">Hymn Player</strong>
+      <div id="status" role="status">Loading recordings…</div>
+      <progress id="progress" aria-label="Hymn progress" max="1" value="0"></progress>
+    </div>
+    <div class="transport">
+      <button id="transport" type="button" disabled>Play</button>
+      <button id="next" type="button" disabled>Next</button>
+    </div>
+  </aside>
+</body>
+</html>

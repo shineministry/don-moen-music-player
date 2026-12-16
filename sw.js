@@ -9,7 +9,7 @@
      into the audio cache — see CACHE_ALL handling below.
    ========================================================= */
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v5"; // artwork update; retain existing audio and API caches
+const SHELL_CACHE = "dmp-shell-v6";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -17,6 +17,9 @@ const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
 const SHELL_ASSETS = [
   "./",
   "index.html",
+  "hymns.html",
+  "css/hymns.css",
+  "js/hymns.js",
   "css/styles.css",
   "js/config.js",
   "js/idb.js",
@@ -296,18 +299,19 @@ async function shellHandler(req) {
   const isNav = req.mode === "navigate" || req.destination === "document";
 
   if (isNav) {
+    const page = new URL(req.url).pathname.endsWith("/hymns.html") ? "hymns.html" : "index.html";
     try {
       const fresh = await fetch(req);
       if (fresh.ok) {
-        cache.put("index.html", fresh.clone()).catch(() => {});
+        cache.put(page, fresh.clone()).catch(() => {});
         return fresh;
       }
       // a proxy/gateway error page (502…) is worse than the cached app
-      const hit = await cache.match("index.html", { ignoreVary: true });
+      const hit = await cache.match(page, { ignoreVary: true });
       if (hit) return hit;
       return fresh;
     } catch (e) {
-      const hit = await cache.match("index.html", { ignoreVary: true });
+      const hit = await cache.match(page, { ignoreVary: true });
       if (hit) return hit;
       throw e;
     }

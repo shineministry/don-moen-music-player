@@ -89,6 +89,7 @@ let localUpdatedAt = 0;
 let pendingSeek = 0;
 let seeking = false;
 let switching = false;
+let playbackRequest;
 let resumeShown = false;
 
 const getSong = (id) => state.songs.find(s => s.id === id) || null;
@@ -216,7 +217,7 @@ async function resolveUrl(song) {
   throw new Error("unknown song source");
 }
 
-async function playAt(i, startAt) {
+async function playAt(i, startAt, attempt = 0, direct = false) {
   if (i < 0 || i >= state.queue.length) return;
   const song = getSong(state.queue[i]);
   if (!song) {
@@ -226,6 +227,8 @@ async function playAt(i, startAt) {
     render();
     return;
   }
+  const request = { song, attempt, direct, failed: false };
+  playbackRequest = request;
   state.index = i;
   state.position = 0;
   state.progress = null;
@@ -236,15 +239,43 @@ async function playAt(i, startAt) {
   renderRight();
   try {
     const url = await resolveUrl(song);
-    audio.src = url;
+    if (playbackRequest !== request) return;
+    if (direct) {
+      const stream = new URL(url, document.baseURI);
+      stream.searchParams.set("dmp-retry", "1");
+      audio.src = stream.href;
+    } else {
+      audio.src = url;
+    }
     audio.load();
     await audio.play();
-  } catch (err) {
-    // a pause / next-track that interrupts startup is not a failure
-    if (err && err.name === "AbortError") return;
-    console.error(err);
-    toast('Could not play "' + song.title + '" — ' + (err.message || "error"), "error");
+  } catch (error) {
+    handlePlaybackFailure(request, error, startAt);
   }
+}
+
+function handlePlaybackFailure(request, error, startAt) {
+  if (!request || playbackRequest !== request || request.failed || error?.name === "AbortError") return;
+  request.failed = true;
+  const { song, attempt, direct } = request;
+  const blocked = error?.name === "NotAllowedError";
+  if (!blocked && attempt < 2) {
+    const position = pendingSeek || startAt || audio.currentTime || 0;
+    const retryDirect = direct || (song.source === "cloud" && navigator.onLine &&
+      Boolean(navigator.serviceWorker?.controller));
+    setTimeout(() => {
+      if (playbackRequest === request && currentSong() === song) {
+        playAt(state.index, position, attempt + 1, retryDirect);
+      }
+    }, retryDirect && !direct ? 0 : 700);
+    return;
+  }
+  switching = false;
+  audio.pause();
+  renderPlayer();
+  renderContent();
+  toast(blocked ? "Tap Play to continue." :
+    'Could not play "' + song.title + '". Tap Play to retry.', "error");
 }
 
 function playFromContext(list, id) {
@@ -267,7 +298,7 @@ function togglePlay() {
     return;
   }
   if (audio.paused) {
-    if (!audio.currentSrc) {
+    if (!audio.currentSrc || audio.error || playbackRequest?.failed) {
       // fresh page load: state was restored but no track is loaded yet
       playAt(state.index, state.position || 0);
       return;
@@ -391,7 +422,7 @@ audio.addEventListener("play", () => {
   updateMediaSession();
   document.title = (currentSong() ? currentSong().title + " • " : "") + "Don Moen Music Player";
 });
-audio.addEventListener("playing", () => { switching = false; mediaRetries = 0; });
+audio.addEventListener("playing", () => { switching = false; });
 audio.addEventListener("pause", () => {
   renderPlayer();
   renderContent();
@@ -400,19 +431,8 @@ audio.addEventListener("pause", () => {
   document.title = "Don Moen Music Player";
 });
 audio.addEventListener("ended", () => nextTrack(true));
-let mediaRetries = 0; // consecutive silent retries after a media error
 audio.addEventListener("error", () => {
-  if (!audio.src) return;
-  const song = currentSong();
-  // A rare transient fetch/demux hiccup shouldn't kill playback —
-  // reload the track once or twice at the same spot before complaining.
-  if (song && state.index >= 0 && mediaRetries < 2) {
-    mediaRetries++;
-    const pos = (isFinite(audio.currentTime) && audio.currentTime > 0) ? audio.currentTime : (state.position || 0);
-    setTimeout(() => { if (audio.error && state.index >= 0) playAt(state.index, pos); }, 700);
-    return;
-  }
-  toast('Playback failed for "' + (song ? song.title : "song") + '"', "error");
+  if (audio.error) handlePlaybackFailure(playbackRequest, audio.error);
 });
 
 function updateProgressUI() {

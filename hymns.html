@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141811">
   <title>Don Moen Hymn Collection</title>
-  <link rel="stylesheet" href="css/hymns.css">
+  <link rel="stylesheet" href="css/hymns.css?v=10">
   <script defer src="js/config.js"></script>
   <script defer src="js/store.js"></script>
-  <script defer src="js/hymns.js?v=9"></script>
+  <script defer src="js/hymns.js?v=10"></script>
 </head>
 <body>
   <main>
@@ -25,16 +25,35 @@
   </main>
 
   <aside class="player" aria-label="Hymn player">
-    <img id="now-cover" height="52" width="52" alt="" hidden>
+    <button id="now-art" class="art-button" type="button" aria-label="Open Now Playing" hidden>
+      <img id="now-cover" height="52" width="52" alt="">
+    </button>
     <div class="now">
       <strong id="now-title">Hymn Player</strong>
       <div id="status" role="status">Loading recordings…</div>
-      <progress id="progress" aria-label="Hymn progress" max="1" value="0"></progress>
+      <input id="seek" class="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Seek within hymn" disabled>
     </div>
     <div class="transport">
       <button id="transport" type="button" disabled>Play</button>
       <button id="next" type="button" disabled>Next</button>
     </div>
   </aside>
+  <dialog id="now-playing" class="now-playing" aria-labelledby="detail-title">
+    <div class="detail-header">
+      <span>Now Playing</span>
+      <form method="dialog"><button class="detail-close" aria-label="Close Now Playing" autofocus>×</button></form>
+    </div>
+    <img id="detail-cover" class="detail-cover" width="512" height="512" alt="">
+    <h2 id="detail-title"></h2>
+    <p id="detail-collection" class="detail-collection"></p>
+    <input id="detail-seek" class="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Seek within hymn">
+    <div class="detail-times" aria-hidden="true"><span id="elapsed">0:00</span><span id="length">0:00</span></div>
+    <div class="detail-actions">
+      <button id="detail-shuffle" type="button">Shuffle Now</button>
+      <button id="detail-play" class="primary" type="button">Play</button>
+      <button id="detail-next" type="button">Next</button>
+    </div>
+    <p id="detail-status" role="status"></p>
+  </dialog>
 </body>
 </html>

@@ -54,22 +54,33 @@ button:disabled { opacity: .48; cursor: default; }
   overflow: hidden;
   background: var(--surface);
 }
+.hymn-list li { display: flex; align-items: stretch; }
 .hymn-list li + li { border-top: 1px solid var(--line); }
 .hymn {
   display: grid;
   width: 100%;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: .8rem;
   text-align: left;
   border: 0;
   border-radius: 0;
-  padding: .55rem .85rem;
+  padding: .55rem .85rem .55rem .25rem;
 }
 .hymn:hover:enabled, .hymn[aria-current="true"] { background: #303b29; }
 .hymn[aria-current="true"] { color: var(--accent); }
 .hymn:focus-visible { outline-offset: -2px; }
-.hymn img { border-radius: .35rem; }
+.art-button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  padding: .4rem;
+}
+.art-button[hidden] { display: none; }
+.art-button img { display: block; border-radius: .35rem; }
+.player .art-button { padding: 0; }
 .duration { color: var(--muted); font-variant-numeric: tabular-nums; }
 .player {
   position: fixed;
@@ -83,10 +94,45 @@ button:disabled { opacity: .48; cursor: default; }
 }
 .player img { border-radius: .5rem; }
 .now { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-progress { display: block; width: 100%; height: .35rem; margin-top: .35rem; accent-color: var(--accent); }
+.seek { display: block; width: 100%; min-height: 24px; margin: .15rem 0 0; accent-color: var(--accent); cursor: pointer; }
+.seek:disabled { visibility: hidden; }
 @media (max-width: 420px) {
   .player { gap: .45rem; }
   .player img { width: 36px; height: 36px; }
   .transport { gap: .3rem; }
   .transport button { padding-inline: .5rem; }
 }
+
+.now-playing {
+  background: linear-gradient(155deg, #343f2e, #161b15 70%);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 1.4rem;
+  padding: clamp(1rem, 5vw, 2rem);
+  width: min(94vw, 30rem);
+  max-height: 92dvh;
+  overflow: auto;
+}
+.now-playing::backdrop { background: rgb(0 0 0 / 75%); }
+.detail-header, .detail-times {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
+  font-size: .9rem;
+}
+.detail-close { padding: .2rem .75rem; font-size: 1.4rem; }
+.detail-cover {
+  display: block;
+  width: min(100%, 48dvh);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: .7rem;
+  margin: .8rem auto 1.25rem;
+  box-shadow: 0 .6rem 1.8rem rgb(0 0 0 / 25%);
+}
+#detail-title { font-size: clamp(1.45rem, 6vw, 2rem); }
+.detail-collection, #detail-status { color: var(--muted); font-size: .9rem; margin: .2rem 0 .75rem; }
+.detail-times { font-variant-numeric: tabular-nums; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1rem 0 .7rem; }
+#detail-status:empty { display: none; }

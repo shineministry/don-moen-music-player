@@ -105,6 +105,7 @@
   let paused = true;
   let request = 0;
   let scrubbing = null;
+  let clipsReady = false;
 
   function renderCollections() {
     for (const collection of collections) {
@@ -165,7 +166,7 @@
 
   function renderSeek(position = 0) {
     const hymn = active?.hymn;
-    const duration = hymn ? Math.max(0, endAt(active) - hymn.start) : 0;
+    const duration = hymn ? Math.max(0, endAt(active) - active.start) : 0;
     const preview = scrubbing ? Number(scrubbing.value) : position;
     const elapsed = Math.max(0, Math.min(duration, preview));
     for (const slider of sliders) {
@@ -180,7 +181,7 @@
 
   function seekWithinHymn(position) {
     if (!active || !Number.isFinite(position)) return;
-    const start = active.hymn.start;
+    const start = active.start;
     const target = Math.max(start, Math.min(endAt(active) - 0.1, start + position));
     active.audio.currentTime = target;
     renderSeek(target - start);
@@ -235,10 +236,10 @@
   function syncMediaPosition(elapsed) {
     const session = navigator.mediaSession;
     if (!active || typeof session?.setPositionState !== "function") return;
-    const { audio, hymn } = active;
-    const duration = endAt(active) - hymn.start;
+    const { audio } = active;
+    const duration = endAt(active) - active.start;
     if (!Number.isFinite(duration) || duration <= 0) return;
-    const position = elapsed ?? audio.currentTime - hymn.start;
+    const position = elapsed ?? audio.currentTime - active.start;
     session.setPositionState({
       duration,
       position: Math.max(0, Math.min(duration, position)),
@@ -247,7 +248,7 @@
   }
 
   function seekRelative(offset) {
-    if (active) seekWithinHymn(active.audio.currentTime - active.hymn.start + offset);
+    if (active) seekWithinHymn(active.audio.currentTime - active.start + offset);
   }
 
   function setGain(deck, level, target, duration) {
@@ -264,13 +265,13 @@
 
   function endAt(deck) {
     const length = deck.audio.duration;
-    return Number.isFinite(length) ? Math.min(length, deck.hymn.end) : deck.hymn.end;
+    return Number.isFinite(length) ? Math.min(length, deck.end) : deck.end;
   }
 
   function tick() {
     if (paused || !active) return;
     const { audio, hymn } = active;
-    const elapsed = audio.currentTime - hymn.start;
+    const elapsed = audio.currentTime - active.start;
     const remaining = endAt(active) - audio.currentTime;
     if (!audio.seeking && audio.readyState >= 1 && (remaining <= 0.012 || audio.ended)) {
       advance();
@@ -297,15 +298,20 @@
   function prepare(deck, hymn, direct = false) {
     const { audio } = deck;
     deck.hymn = hymn;
-    if (deck.url !== hymn.collection.url || deck.direct !== direct || deck.failed || audio.error) {
-      deck.url = hymn.collection.url;
+    const clipped = clipsReady && hymn.collection.canClip && !hymn.useRecording;
+    const url = clipped ? "hymn-audio/" + hymn.collection.video + "/" + hymn.start : hymn.collection.url;
+    deck.start = clipped ? 0 : hymn.start;
+    deck.end = clipped ? hymn.end - hymn.start : hymn.end;
+    deck.clipped = clipped;
+    if (deck.url !== url || deck.direct !== direct || deck.failed || audio.error) {
+      deck.url = url;
       deck.direct = direct;
       const source = new URL(deck.url, document.baseURI);
       if (direct) source.searchParams.set("dmp-retry", "1");
       audio.src = source.href;
     }
     deck.failed = false;
-    audio.currentTime = hymn.start;
+    audio.currentTime = deck.start;
   }
 
   function prepareNext() {
@@ -322,8 +328,16 @@
     }
     setGain(deck, 0);
     const blocked = error?.name === "NotAllowedError";
+    if (!blocked && deck.clipped) {
+      const elapsed = Math.max(0, deck.audio.currentTime);
+      deck.hymn.useRecording = true;
+      prepare(deck, deck.hymn, true);
+      deck.audio.currentTime = Math.min(endAt(deck) - 0.1, deck.start + elapsed);
+      startAudio(deck, previous);
+      return;
+    }
     if (!blocked && !deck.direct && navigator.serviceWorker?.controller && navigator.onLine) {
-      const position = Math.max(deck.hymn.start, deck.audio.currentTime);
+      const position = Math.max(deck.start, deck.audio.currentTime);
       prepare(deck, deck.hymn, true);
       deck.audio.currentTime = position;
       startAudio(deck, previous);
@@ -356,7 +370,7 @@
       if (previous !== deck || !nativeMobile) previous.audio.pause();
     }
     if (deck.hymn !== hymn || reuse || deck.failed || deck.audio.error ||
-        Math.abs(deck.audio.currentTime - hymn.start) > 0.05) {
+        Math.abs(deck.audio.currentTime - deck.start) > 0.05) {
       prepare(deck, hymn);
     }
     active = deck;
@@ -435,7 +449,7 @@
     deck.audio.addEventListener("ended", () => { if (deck === active && !paused) advance(); });
     deck.audio.addEventListener("playing", () => {
       if (deck !== active || paused) return;
-      if (deck.audio.currentTime < deck.hymn.start) deck.audio.currentTime = deck.hymn.start;
+      if (deck.audio.currentTime < deck.start) deck.audio.currentTime = deck.start;
       setStatus(deck.hymn.collection.title);
       tick();
     });
@@ -474,7 +488,7 @@
     slider.addEventListener("blur", () => {
       if (scrubbing !== slider) return;
       scrubbing = null;
-      if (active) renderSeek(active.audio.currentTime - active.hymn.start);
+      if (active) renderSeek(active.audio.currentTime - active.start);
     });
   }
   document.addEventListener("visibilitychange", () => {
@@ -498,9 +512,17 @@
 
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("controllerchange", checkClips);
+  }
+
+  async function checkClips() {
+    if (!nativeMobile || !navigator.serviceWorker?.controller) return;
+    const result = await fetch("hymn-audio/ready", { cache: "no-store" }).catch(() => null);
+    clipsReady = result?.headers.get("X-Hymn-Clips") === "1";
   }
 
   async function loadRecordings() {
+    await checkClips();
     const saved = Store.loadLocal()?.songs || [];
     const remote = await Store.pullLibrary().catch(() => ({}));
     const recordings = [...(remote.songs || []), ...saved];
@@ -513,6 +535,10 @@
       if (recording?.source === "url") collection.url = recording.url;
       else if (recording && Store.config.api) {
         collection.url = Store.config.api + "/api/songs/" + encodeURIComponent(recording.id);
+        const sources = {"COTxChxsRWs":["Don Moen Live Concert.mp3",105789933],"1ybTiOVDhLQ":["Don Moen Best Morning Worship Songs 2026 Playlist - Gospel Songs.mp3",175207582],"Kp-XfPtsReI":["Don Moen Nonstop Praise and Worship Playlist - DonMoenTV (youtube).mp3",120724500]};
+        const [file, size] = sources[collection.video];
+        collection.canClip = Store.config.api === window.PLAYER_CONFIG.API_BASE &&
+          recording.id === file && Number(recording.size) === size;
       }
     }
     order = hymns.filter(hymn => hymn.collection.url);

@@ -76,7 +76,9 @@
   const transport = byId("transport");
   const next = byId("next");
   const shuffle = byId("shuffle");
-  const progress = byId("progress");
+  const sliders = [byId("seek"), byId("detail-seek")];
+  const playerDialog = byId("now-playing");
+  const nowArt = byId("now-art");
   const status = byId("status");
   const nowCover = byId("now-cover");
   // iOS can suspend Web Audio when the screen locks. Keep one activated
@@ -102,6 +104,7 @@
   let timer;
   let paused = true;
   let request = 0;
+  let scrubbing = null;
 
   function renderCollections() {
     for (const collection of collections) {
@@ -121,21 +124,67 @@
         button.className = "hymn";
         button.type = "button";
         button.disabled = true;
-        button.innerHTML = `<img alt="" width="38" height="38" loading="lazy"
-          src="${cover(collection)}"><span>${hymn.title}</span>
+        button.innerHTML = `<span>${hymn.title}</span>
           <span class="duration">${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, "0")}</span>`;
         hymn.button = button;
-        button.addEventListener("click", () => {
-          unlockAudio();
-          const index = order.indexOf(hymn);
-          upcoming = order.slice(index + 1).concat(order.slice(0, index));
-          loadHymn(hymn);
+        button.addEventListener("click", () => selectHymn(hymn));
+
+        const art = document.createElement("button");
+        art.className = "art-button";
+        art.type = "button";
+        art.disabled = true;
+        art.setAttribute("aria-label", "Open Now Playing for " + hymn.title);
+        art.innerHTML = `<img alt="" width="38" height="38" loading="lazy" src="${cover(collection)}">`;
+        art.addEventListener("click", () => {
+          if (active?.hymn !== hymn) selectHymn(hymn);
+          playerDialog.showModal();
         });
-        li.append(button);
+        hymn.art = art;
+        li.append(art, button);
         list.append(li);
       }
       byId("collections").append(section);
     }
+  }
+
+  function selectHymn(hymn) {
+    unlockAudio();
+    shuffleUpcoming(hymn);
+    loadHymn(hymn);
+  }
+
+  function clock(seconds) {
+    const whole = Math.floor(seconds);
+    return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+  }
+
+  function setStatus(message) {
+    status.textContent = message;
+    byId("detail-status").textContent = message === active?.hymn.collection.title ? "" : message;
+  }
+
+  function renderSeek(position = 0) {
+    const hymn = active?.hymn;
+    const duration = hymn ? Math.max(0, endAt(active) - hymn.start) : 0;
+    const preview = scrubbing ? Number(scrubbing.value) : position;
+    const elapsed = Math.max(0, Math.min(duration, preview));
+    for (const slider of sliders) {
+      slider.disabled = !duration;
+      slider.max = String(Math.ceil(duration) || 1);
+      if (slider !== scrubbing) slider.value = String(Math.round(elapsed));
+      slider.setAttribute("aria-valuetext", clock(elapsed) + " of " + clock(duration));
+    }
+    byId("elapsed").textContent = clock(elapsed);
+    byId("length").textContent = clock(duration);
+  }
+
+  function seekWithinHymn(position) {
+    if (!active || !Number.isFinite(position)) return;
+    const start = active.hymn.start;
+    const target = Math.max(start, Math.min(endAt(active) - 0.1, start + position));
+    active.audio.currentTime = target;
+    renderSeek(target - start);
+    syncMediaPosition(target - start);
   }
 
   function unlockAudio() {
@@ -161,11 +210,16 @@
     byId("now-title").textContent = hymn?.title || "Hymn Player";
     if (hymn) {
       nowCover.src = cover(hymn.collection);
-      nowCover.hidden = false;
+      nowArt.hidden = false;
+      byId("detail-cover").src = nowCover.src;
+      byId("detail-title").textContent = hymn.title;
+      byId("detail-collection").textContent = "Don Moen · " + hymn.collection.title;
     }
     play.textContent = paused ? (hymn ? "Resume" : "Play Collection") : "Pause";
     transport.textContent = paused ? "Play" : "Pause";
     next.disabled = !hymn;
+    byId("detail-play").textContent = transport.textContent;
+    byId("detail-next").disabled = !hymn;
     if ("mediaSession" in navigator && hymn) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: hymn.title,
@@ -174,7 +228,26 @@
         artwork: [{ src: new URL(cover(hymn.collection), document.baseURI).href, sizes: "512x512", type: "image/jpeg" }]
       });
       navigator.mediaSession.playbackState = paused ? "paused" : "playing";
+      syncMediaPosition();
     }
+  }
+
+  function syncMediaPosition(elapsed) {
+    const session = navigator.mediaSession;
+    if (!active || typeof session?.setPositionState !== "function") return;
+    const { audio, hymn } = active;
+    const duration = endAt(active) - hymn.start;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const position = elapsed ?? audio.currentTime - hymn.start;
+    session.setPositionState({
+      duration,
+      position: Math.max(0, Math.min(duration, position)),
+      playbackRate: audio.playbackRate || 1
+    });
+  }
+
+  function seekRelative(offset) {
+    if (active) seekWithinHymn(active.audio.currentTime - active.hymn.start + offset);
   }
 
   function setGain(deck, level, target, duration) {
@@ -203,7 +276,7 @@
       advance();
       return;
     }
-    progress.value = Math.max(0, Math.min(1, elapsed / (hymn.end - hymn.start)));
+    renderSeek(elapsed);
     if (audio.seeking || audio.paused || audio.readyState < 3 || elapsed < 0) {
       setGain(active, 0);
     } else if (remaining <= FADE) {
@@ -260,14 +333,14 @@
     paused = true;
     deck.failed = !blocked;
     deck.audio.pause();
-    status.textContent = blocked ? "Tap Play to continue." : "This recording could not play. Tap Play to retry.";
+    setStatus(blocked ? "Tap Play to continue." : "This recording could not play. Tap Play to retry.");
     renderPlayer();
   }
 
   function startAudio(deck, previous) {
     const id = ++request;
     paused = false;
-    status.textContent = "Loading hymn…";
+    setStatus("Loading hymn…");
     renderPlayer();
     deck.audio.play().catch(error => audioFailure(deck, id, error, previous));
     tick();
@@ -292,7 +365,8 @@
       shuffledAt = Date.now();
       scheduleShuffle();
     }
-    progress.value = 0;
+    scrubbing = null;
+    renderSeek();
     startAudio(deck, reuse || previous === deck ? undefined : previous);
     prepareNext();
   }
@@ -318,7 +392,7 @@
       paused = true;
       setGain(active, 0);
       active.audio.pause();
-      status.textContent = "Paused";
+      setStatus("Paused");
       renderPlayer();
     }
   }
@@ -328,8 +402,7 @@
     timer = setTimeout(reshuffle, Math.max(0, shuffledAt + HOUR - Date.now()));
   }
 
-  function reshuffle() {
-    const current = active?.hymn;
+  function shuffleUpcoming(current) {
     const previous = upcoming.slice();
     const pool = hymns.filter(hymn => hymn.collection.url && hymn !== current);
     for (let i = pool.length - 1; i > 0; i--) {
@@ -341,18 +414,29 @@
     }
     order = current ? [current, ...pool] : pool.slice();
     upcoming = pool;
+  }
+
+  function reshuffle() {
+    shuffleUpcoming(active?.hymn);
     shuffledAt = Date.now();
     scheduleShuffle();
     prepareNext();
   }
 
   for (const deck of decks) {
-    deck.audio.addEventListener("timeupdate", () => { if (deck === active) tick(); });
+    deck.audio.addEventListener("timeupdate", () => {
+      if (deck !== active) return;
+      tick();
+      syncMediaPosition();
+    });
+    for (const event of ["loadedmetadata", "seeked", "ratechange"]) {
+      deck.audio.addEventListener(event, () => { if (deck === active) syncMediaPosition(); });
+    }
     deck.audio.addEventListener("ended", () => { if (deck === active && !paused) advance(); });
     deck.audio.addEventListener("playing", () => {
       if (deck !== active || paused) return;
       if (deck.audio.currentTime < deck.hymn.start) deck.audio.currentTime = deck.hymn.start;
-      status.textContent = deck.hymn.collection.title;
+      setStatus(deck.hymn.collection.title);
       tick();
     });
     for (const event of ["seeking", "waiting"]) {
@@ -367,11 +451,32 @@
   play.addEventListener("click", toggle);
   transport.addEventListener("click", toggle);
   next.addEventListener("click", () => { unlockAudio(); advance(); });
-  shuffle.addEventListener("click", () => {
+  function shuffleNow() {
     reshuffle();
     if (!active) toggle();
-    else status.textContent = "Upcoming Hymns Shuffled";
-  });
+    else setStatus("Upcoming Hymns Shuffled");
+  }
+
+  shuffle.addEventListener("click", shuffleNow);
+  byId("detail-shuffle").addEventListener("click", shuffleNow);
+  byId("detail-play").addEventListener("click", toggle);
+  byId("detail-next").addEventListener("click", () => { unlockAudio(); advance(); });
+  nowArt.addEventListener("click", () => playerDialog.showModal());
+  for (const slider of sliders) {
+    slider.addEventListener("input", () => {
+      scrubbing = slider;
+      renderSeek();
+    });
+    slider.addEventListener("change", () => {
+      scrubbing = null;
+      seekWithinHymn(Number(slider.value));
+    });
+    slider.addEventListener("blur", () => {
+      if (scrubbing !== slider) return;
+      scrubbing = null;
+      if (active) renderSeek(active.audio.currentTime - active.hymn.start);
+    });
+  }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && shuffledAt && Date.now() - shuffledAt >= HOUR) reshuffle();
     tick();
@@ -382,7 +487,10 @@
     for (const [action, handler] of [
       ["play", () => { if (paused && active) toggle(); }],
       ["pause", () => { if (!paused) toggle(); }],
-      ["nexttrack", advance]
+      ["nexttrack", advance],
+      ["seekto", ({ seekTime }) => seekWithinHymn(seekTime)],
+      ["seekbackward", ({ seekOffset }) => seekRelative(-(seekOffset ?? 10))],
+      ["seekforward", ({ seekOffset }) => seekRelative(seekOffset ?? 10)]
     ]) {
       try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* optional platform control */ }
     }
@@ -408,7 +516,7 @@
       }
     }
     order = hymns.filter(hymn => hymn.collection.url);
-    for (const hymn of order) hymn.button.disabled = false;
+    for (const hymn of order) hymn.button.disabled = hymn.art.disabled = false;
     play.disabled = transport.disabled = shuffle.disabled = !order.length;
     const missing = collections.filter(collection => !collection.url);
     status.textContent = missing.length ? missing.length + " of 3 recordings unavailable." : "30 Hymns Ready";

@@ -1333,3 +1333,35 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .hall-toggle { min-height: 38px; white-space: nowrap; border: 1px solid #535353; }
 .hero > .hall-toggle { margin: 0 0 .85rem; }
 .hall-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green); }
+
+.topbar { min-width: 0; }
+.nav-arrows { flex-shrink: 0; }
+.topbar-search { min-width: 0; }
+.topbar-search input { min-width: 0; }
+.topbar-actions { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .topbar .nav-arrows { grid-column: 1; grid-row: 1; gap: 4px; }
+  .topbar .topbar-actions {
+    grid-column: 2;
+    grid-row: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+  }
+  .topbar .topbar-search {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+}
+@media (max-width: 400px) {
+  #btnUpload { padding-inline: 10px; }
+  .topbar-upload-label { display: none; }
+}

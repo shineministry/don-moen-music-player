@@ -11,7 +11,7 @@
 importScripts("js/hymn-clip-response.js?v=2");
 
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v18";
+const SHELL_CACHE = "dmp-shell-v19";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -23,9 +23,9 @@ const SHELL_ASSETS = [
   "favicon-32.png",
   "hymns.html",
   "css/hymns.css?v=18",
-  "js/hymns.js?v=18",
+  "js/hymns.js?v=19",
   "js/concert-hall.js",
-  "css/styles.css?v=18",
+  "css/styles.css?v=19",
   "js/config.js",
   "js/idb.js",
   "js/store.js",
@@ -38,7 +38,7 @@ const SHELL_ASSETS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
+      .then((cache) => cache.addAll(SHELL_ASSETS))
       .then(() => self.skipWaiting())
   );
 });
@@ -181,73 +181,67 @@ async function audioHandler(event, req, url) {
 /* =========================================================
    Pre-download every song into the audio cache (offline mode)
    ========================================================= */
-let cacheAllRunning = false;
+let cacheQueue = Promise.resolve();
 
 async function cacheAll(urls, client) {
-  if (cacheAllRunning) return; // one run at a time (page re-sends on SW update)
-  cacheAllRunning = true;
-  try {
-    const cache = await caches.open(AUDIO_CACHE);
-    const total = urls.length;
-    let done = 0, failed = 0, added = 0, bytes = 0;
-    let lastPost = 0;
+  const cache = await caches.open(AUDIO_CACHE);
+  const total = urls.length;
+  let done = 0, failed = 0, added = 0, bytes = 0;
+  let lastPost = 0;
 
-    const post = (m) => { try { client && client.postMessage(m); } catch (e) { /* gone */ } };
-    // throttled heartbeat: byte progress while a song streams in, so the
-    // page can tell an alive SW from a terminated one
-    const postProgress = (force) => {
-      const now = Date.now();
-      if (!force && now - lastPost < 400) return;
-      lastPost = now;
-      post({ type: "CACHE_PROGRESS", done: done, total: total, bytes: bytes });
-    };
-    post({ type: "CACHE_PROGRESS", done: 0, total: total, bytes: 0 });
+  const post = (m) => { try { client && client.postMessage(m); } catch (e) { /* gone */ } };
+  // throttled heartbeat: byte progress while a song streams in, so the
+  // page can tell an alive SW from a terminated one
+  const postProgress = (force) => {
+    const now = Date.now();
+    if (!force && now - lastPost < 400) return;
+    lastPost = now;
+    post({ type: "CACHE_PROGRESS", done: done, total: total, bytes: bytes });
+  };
+  post({ type: "CACHE_PROGRESS", done: 0, total: total, bytes: 0 });
 
-    for (const url of urls) {
-      try {
-        // if playback is already downloading this song, let it finish first
-        if (inflight.has(url)) await inflight.get(url);
-        const hit = await cache.match(url, { ignoreVary: true });
-        if (!hit) {
-          const res = await fetch(new Request(url, { credentials: "omit", mode: "cors" }));
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          if (res.body) {
-            // stream into the cache while counting bytes (progress + heartbeat)
-            const tracker = new TransformStream({
-              transform(chunk, ctrl) {
-                bytes += chunk.byteLength;
-                postProgress(false);
-                ctrl.enqueue(chunk);
-              }
-            });
-            const tracked = res.body.pipeThrough(tracker);
-            await cache.put(url, new Response(tracked, { status: res.status, headers: res.headers }));
-            postProgress(true);
-          } else {
-            const len = Number(res.headers.get("Content-Length") || 0);
-            if (len) { await cache.put(url, res); bytes += len; }
-            else {
-              const clone = res.clone();
-              await cache.put(url, res);
-              bytes += (await clone.blob()).size;
+  for (const url of urls) {
+    try {
+      // if playback is already downloading this song, let it finish first
+      if (inflight.has(url)) await inflight.get(url);
+      const hit = await cache.match(url, { ignoreVary: true });
+      if (!hit) {
+        const res = await fetch(new Request(url, { credentials: "omit", mode: "cors" }));
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (res.body) {
+          // stream into the cache while counting bytes (progress + heartbeat)
+          const tracker = new TransformStream({
+            transform(chunk, ctrl) {
+              bytes += chunk.byteLength;
+              postProgress(false);
+              ctrl.enqueue(chunk);
             }
+          });
+          const tracked = res.body.pipeThrough(tracker);
+          await cache.put(url, new Response(tracked, { status: res.status, headers: res.headers }));
+          postProgress(true);
+        } else {
+          const len = Number(res.headers.get("Content-Length") || 0);
+          if (len) { await cache.put(url, res); bytes += len; }
+          else {
+            const clone = res.clone();
+            await cache.put(url, res);
+            bytes += (await clone.blob()).size;
           }
-          blobMemo.delete(url);
-          added++;
         }
-        done++;
-      } catch (e) {
-        failed++;
+        blobMemo.delete(url);
+        added++;
       }
-      postProgress(true);
-      // let the page breathe between large files
-      await new Promise((r) => setTimeout(r, 25));
+      done++;
+    } catch (e) {
+      failed++;
     }
-
-    post({ type: "CACHE_DONE", total: total, done: done, failed: failed, added: added, bytes: bytes });
-  } finally {
-    cacheAllRunning = false;
+    postProgress(true);
+    // let the page breathe between large files
+    await new Promise((r) => setTimeout(r, 25));
   }
+
+  post({ type: "CACHE_DONE", total: total, done: done, failed: failed, added: added, bytes: bytes });
 }
 
 self.addEventListener("message", (event) => {
@@ -255,7 +249,11 @@ self.addEventListener("message", (event) => {
   if (!msg || typeof msg !== "object") return;
 
   if (msg.type === "CACHE_ALL" && Array.isArray(msg.urls)) {
-    event.waitUntil(cacheAll(msg.urls, event.source));
+    // The main player and Hymn Collection share the same audio cache.
+    // Queue requests so either page can finish even if the other started first.
+    const task = cacheQueue.then(() => cacheAll([...new Set(msg.urls)], event.source));
+    cacheQueue = task.catch(() => {});
+    event.waitUntil(task);
   } else if (msg.type === "CACHE_STATUS" && Array.isArray(msg.urls)) {
     event.waitUntil((async () => {
       const cache = await caches.open(AUDIO_CACHE);

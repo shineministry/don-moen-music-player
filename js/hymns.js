@@ -91,14 +91,15 @@
     const audio = new Audio();
     audio.crossOrigin = "anonymous";
     audio.preload = "auto";
-    audio.volume = FADE;
-    const canFade = audio.volume === FADE;
+    audio.volume = 0.5;
+    const canFade = audio.volume === 0.5;
     audio.volume = 1;
     return { audio, canFade, hymn: null, gain: null, url: "", direct: false, failed: false };
   }
   const decks = nativeMobile ? [createDeck()] : [createDeck(), createDeck()];
   const hallButtons = [byId("hall"), byId("detail-hall")];
-  let hallEnabled = Boolean(ConcertHall.AudioContext && ConcertHall.enabled());
+  const hallMode = window.ConcertHall;
+  let hallEnabled = Boolean(hallMode?.AudioContext && hallMode.enabled());
   let context;
   let hall;
   let active;
@@ -251,9 +252,9 @@
 
   function unlockAudio() {
     if (nativeMobile && !hallEnabled) return;
-    if (!context && ConcertHall.AudioContext) {
-      context = new ConcertHall.AudioContext();
-      hall = ConcertHall.create(context);
+    if (!context && hallMode?.AudioContext) {
+      context = new hallMode.AudioContext();
+      hall = hallMode.create(context);
       hall.setEnabled(hallEnabled);
       for (const deck of decks) {
         deck.gain = context.createGain();
@@ -266,14 +267,14 @@
 
   function renderHallButtons() {
     for (const button of hallButtons) {
-      button.disabled = !ConcertHall.AudioContext;
+      button.disabled = !hallMode?.AudioContext;
       button.setAttribute("aria-pressed", String(hallEnabled));
     }
   }
 
   function toggleHall() {
     hallEnabled = !hallEnabled;
-    ConcertHall.remember(hallEnabled);
+    hallMode.remember(hallEnabled);
     renderHallButtons();
     if (nativeMobile && !hallEnabled && context) {
       // A media element connected to Web Audio stays routed there, even
@@ -401,7 +402,7 @@
   function prepare(deck, hymn, direct = false) {
     const { audio } = deck;
     deck.hymn = hymn;
-    const clipped = clipsReady && hymn.collection.canClip && !hymn.useRecording;
+    const clipped = !direct && clipsReady && hymn.collection.canClip && !hymn.useRecording;
     const url = clipped ? "hymn-audio/" + hymn.collection.video + "/" + hymn.start : hymn.collection.url;
     deck.start = clipped ? 0 : hymn.start;
     deck.end = clipped ? hymn.end - hymn.start : hymn.end;
@@ -438,7 +439,7 @@
     if (!blocked && deck.clipped) {
       const elapsed = Math.max(0, deck.audio.currentTime);
       deck.hymn.useRecording = true;
-      prepare(deck, deck.hymn, true);
+      prepare(deck, deck.hymn);
       deck.audio.currentTime = Math.min(endAt(deck) - 0.1, deck.start + elapsed);
       startAudio(deck, previous);
       return;
@@ -645,49 +646,139 @@
     }
   }
 
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("controllerchange", checkClips);
+  const offlineStatus = byId("offline-status");
+  const offlineRetry = byId("offline-retry");
+  const serviceWorker = navigator.serviceWorker;
+  const builtInSources = {
+    COTxChxsRWs: "Don Moen Live Concert.mp3",
+    "1ybTiOVDhLQ": "Don Moen Best Morning Worship Songs 2026 Playlist - Gospel Songs.mp3",
+    "Kp-XfPtsReI": "Don Moen Nonstop Praise and Worship Playlist - DonMoenTV (youtube).mp3"
+  };
+  let cacheUrls = [];
+  let cacheRunning = false;
+  let cacheReady = false;
+  let cacheTimer;
+
+  function setOfflineStatus(message, retry = false) {
+    offlineStatus.textContent = message;
+    offlineRetry.hidden = !retry;
   }
 
+  function cacheWatchdog() {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      cacheRunning = false;
+      setOfflineStatus("Offline download paused.", navigator.onLine);
+    }, 90000);
+  }
+
+  function syncOffline() {
+    const controller = serviceWorker?.controller;
+    if (!controller || !cacheUrls.length || cacheRunning || cacheReady) return;
+    if (!navigator.onLine) {
+      controller.postMessage({ type: "CACHE_STATUS", urls: cacheUrls });
+      return;
+    }
+    cacheRunning = true;
+    setOfflineStatus("Saving recordings for offline playback…");
+    cacheWatchdog();
+    controller.postMessage({ type: "CACHE_ALL", urls: cacheUrls });
+  }
+
+  function reportCached(count) {
+    cacheReady = count === collections.length;
+    setOfflineStatus(cacheReady ? "All 30 hymns are ready offline." :
+      count + " of " + collections.length + " recordings saved for offline playback.",
+      !cacheReady && navigator.onLine);
+  }
+
+  if (serviceWorker && /^https?:$/.test(location.protocol)) {
+    serviceWorker.addEventListener("message", ({ data }) => {
+      if (!data || !cacheUrls.length) return;
+      if (data.type === "CACHE_STATUS") {
+        reportCached(data.cached.filter(url => cacheUrls.includes(url)).length);
+      } else if (data.type === "CACHE_PROGRESS" && cacheRunning) {
+        cacheWatchdog();
+        const mb = data.bytes ? " · " + Math.floor(data.bytes / 1e6) + " MB" : "";
+        setOfflineStatus("Saving recordings offline " + data.done + "/" + data.total + mb + "…");
+      } else if (data.type === "CACHE_DONE") {
+        clearTimeout(cacheTimer);
+        cacheRunning = false;
+        reportCached(data.done);
+      }
+    });
+    serviceWorker.addEventListener("controllerchange", () => {
+      clearTimeout(cacheTimer);
+      cacheRunning = false;
+      cacheReady = false;
+      checkClips();
+      syncOffline();
+    });
+    serviceWorker.register("sw.js").then(() => {
+      checkClips();
+      syncOffline();
+    }).catch(() => setOfflineStatus("Offline saving is unavailable in this browser."));
+  }
+
+  offlineRetry.addEventListener("click", syncOffline);
+  window.addEventListener("online", syncOffline);
+  window.addEventListener("offline", () => {
+    clearTimeout(cacheTimer);
+    cacheRunning = cacheReady = false;
+    syncOffline();
+  });
+
   async function checkClips() {
-    if (!nativeMobile || !navigator.serviceWorker?.controller) return;
-    const result = await fetch("hymn-audio/ready", { cache: "no-store" }).catch(() => null);
-    clipsReady = result?.headers.get("X-Hymn-Clips") === "1";
+    if (!nativeMobile || !serviceWorker?.controller) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    try {
+      const result = await fetch("hymn-audio/ready", { cache: "no-store", signal: controller.signal });
+      clipsReady = result.headers.get("X-Hymn-Clips") === "1";
+    } catch { /* The full recording remains a fallback. */ }
+    finally { clearTimeout(timeout); }
   }
 
   async function loadRecordings() {
-    await checkClips();
-    const saved = Store.loadLocal()?.songs || [];
-    const remote = await Store.pullLibrary().catch(() => ({}));
-    const recordings = [...(remote.songs || []), ...saved];
-    for (const collection of collections) {
-      const aliases = [normalize(collection.recording), normalize(collection.title)];
-      const valid = song => song.source !== "local" &&
-        (aliases.includes(normalize(song.title)) || aliases.includes(normalize(song.id)) ||
-          [song.title, song.id, song.url].some(value => String(value || "").includes(collection.video)));
-      const recording = recordings.find(valid);
-      if (recording?.source === "url") collection.url = recording.url;
-      else if (recording && Store.config.api) {
-        collection.url = Store.config.api + "/api/songs/" + encodeURIComponent(recording.id);
-        const sources = {"COTxChxsRWs":["Don Moen Live Concert.mp3",105789933],"1ybTiOVDhLQ":["Don Moen Best Morning Worship Songs 2026 Playlist - Gospel Songs.mp3",175207582],"Kp-XfPtsReI":["Don Moen Nonstop Praise and Worship Playlist - DonMoenTV (youtube).mp3",120724500]};
-        const [file, size] = sources[collection.video];
-        collection.canClip = Store.config.api === window.PLAYER_CONFIG.API_BASE &&
-          recording.id === file && Number(recording.size) === size;
+    const api = Store.config.api;
+    if (api && api === window.PLAYER_CONFIG?.API_BASE) {
+      for (const collection of collections) {
+        collection.url = api + "/api/songs/" + encodeURIComponent(builtInSources[collection.video]);
+        collection.canClip = true;
+      }
+    } else {
+      const saved = Store.loadLocal()?.songs || [];
+      let timeout;
+      const remote = api ? await Promise.race([
+        Store.pullLibrary().catch(() => null),
+        new Promise(resolve => { timeout = setTimeout(() => resolve(null), 6000); })
+      ]).finally(() => clearTimeout(timeout)) : null;
+      const recordings = [...(remote?.songs || []), ...saved];
+      for (const collection of collections) {
+        const aliases = [normalize(collection.recording), normalize(collection.title)];
+        const recording = recordings.find(song => song.source !== "local" &&
+          (aliases.includes(normalize(song.title)) || aliases.includes(normalize(song.id)) ||
+            [song.title, song.id, song.url].some(value => String(value || "").includes(collection.video))));
+        if (recording?.source === "url") collection.url = recording.url;
+        else if (recording && api) collection.url = api + "/api/songs/" + encodeURIComponent(recording.id);
       }
     }
     order = hymns.filter(hymn => hymn.collection.url);
     for (const hymn of order) hymn.button.disabled = hymn.art.disabled = false;
     play.disabled = transport.disabled = shuffle.disabled = !order.length;
-    const missing = collections.filter(collection => !collection.url);
+    cacheUrls = collections.map(collection => collection.url).filter(Boolean);
+    const missing = collections.length - cacheUrls.length;
     resumePoint = readResumePoint();
     if (resumePoint) {
       play.textContent = transport.textContent = "Resume";
       restart.hidden = false;
       status.textContent = resumePoint.hymn.title + " · Saved at " + clock(resumePoint.position);
     } else {
-      status.textContent = missing.length ? missing.length + " of 3 recordings unavailable." : "30 Hymns Ready";
+      status.textContent = missing ? missing + " of 3 recordings unavailable." : "30 Hymns Ready";
     }
+    checkClips();
+    if (serviceWorker) syncOffline();
+    else setOfflineStatus("Offline saving is unavailable in this browser.");
   }
   loadRecordings().catch(() => { status.textContent = "Could not load the recordings. Reload to try again."; });
 })();

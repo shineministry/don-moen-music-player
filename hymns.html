@@ -12,7 +12,7 @@
   <script defer src="js/config.js"></script>
   <script defer src="js/store.js"></script>
   <script defer src="js/concert-hall.js"></script>
-  <script defer src="js/hymns.js?v=18"></script>
+  <script defer src="js/hymns.js?v=19"></script>
 </head>
 <body>
   <main>
@@ -26,6 +26,8 @@
         <button id="hall" type="button" aria-pressed="false">Concert Hall</button>
       </div>
       <p class="hint">The play order shuffles automatically every hour.</p>
+      <p id="offline-status" class="hint" role="status"></p>
+      <button id="offline-retry" type="button" hidden>Retry offline download</button>
     </header>
     <div id="collections"></div>
   </main>

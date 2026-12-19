@@ -11,7 +11,7 @@
 importScripts("js/hymn-clip-response.js?v=2");
 
 const VERSION = "v3";
-const SHELL_CACHE = "dmp-shell-v19";
+const SHELL_CACHE = "dmp-shell-v20";
 const AUDIO_CACHE = "dmp-audio-" + VERSION;
 const API_CACHE = "dmp-api-" + VERSION;
 const KEEP = [SHELL_CACHE, AUDIO_CACHE, API_CACHE];
@@ -23,7 +23,7 @@ const SHELL_ASSETS = [
   "favicon-32.png",
   "hymns.html",
   "css/hymns.css?v=18",
-  "js/hymns.js?v=19",
+  "js/hymns.js?v=20",
   "js/concert-hall.js",
   "css/styles.css?v=19",
   "js/config.js",
@@ -145,30 +145,24 @@ async function audioHandler(event, req, url) {
 
   if (!cached) {
     const range = req.headers.get("Range");
-    // Preserve bounded and suffix requests. Safari probes with bytes=0-1
-    // and rejects media if that request gets a full 200 response.
-    if (range && !/^bytes=\d+-$/i.test(range.trim())) return fetch(req);
-    const startsAtBeginning = !range || /^bytes=0-$/i.test(range.trim());
-
-    if (startsAtBeginning) {
-      // A background fill may already be downloading this song — let the
-      // page stream from the network instead of starting a second copy.
-      if (inflight.has(key)) return fetch(req);
-      // Stream the full file to the page as it downloads; a tee'd copy
-      // flows into the cache in the background (one download, both jobs).
-      const headers = new Headers(req.headers);
-      headers.delete("range");
-      const fresh = await fetch(new Request(url, { headers: headers, credentials: "omit", mode: "cors" }));
-      if (!fresh.ok) return fresh;
-      const putP = cache.put(key, fresh.clone()).catch(() => { /* quota */ });
-      if (event) event.waitUntil(putP);
-      inflight.set(key, putP.finally(() => inflight.delete(key)));
-      return fresh; // 200 full-body stream — legal answer to bytes=0-
+    if (range) {
+      // Safari expects a partial response for its range probes. Keep all
+      // ranges intact, including an open-ended request starting at zero.
+      if (/^bytes=\d+-$/i.test(range.trim()) && !inflight.has(key)) {
+        const filling = fillCache(cache, key, url);
+        if (event) event.waitUntil(filling);
+      }
+      return fetch(req);
     }
-    // Seek into the middle of an uncached song: pass the Range straight
-    // through for instant playback, fill the cache behind it.
-    fillCache(cache, key, url);
-    return fetch(req);
+
+    if (inflight.has(key)) return fetch(req);
+    const headers = new Headers(req.headers);
+    const fresh = await fetch(new Request(url, { headers, credentials: "omit", mode: "cors" }));
+    if (!fresh.ok) return fresh;
+    const putP = cache.put(key, fresh.clone()).catch(() => { /* quota */ });
+    if (event) event.waitUntil(putP);
+    inflight.set(key, putP.finally(() => inflight.delete(key)));
+    return fresh;
   }
 
   try {

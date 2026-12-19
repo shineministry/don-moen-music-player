@@ -110,6 +110,10 @@
   let timer;
   let paused = true;
   let request = 0;
+  let starting = false;
+  let startTimer;
+  let startedAt = 0;
+  let retriedPause = false;
   let scrubbing = null;
   let clipsReady = false;
   let resumePoint;
@@ -244,7 +248,7 @@
     if (!active || !Number.isFinite(position)) return;
     const start = active.start;
     const target = Math.max(start, Math.min(endAt(active) - 0.1, start + position));
-    active.audio.currentTime = target;
+    seekAudio(active, target);
     renderSeek(target - start);
     syncMediaPosition(target - start);
     saveHymnProgress(true);
@@ -292,8 +296,8 @@
       context = hall = undefined;
       if (previous) {
         prepare(nativeDeck, previous.hymn, previous.direct);
-        nativeDeck.audio.currentTime = Math.max(nativeDeck.start,
-          Math.min(endAt(nativeDeck) - 0.1, nativeDeck.start + position));
+        seekAudio(nativeDeck, Math.max(nativeDeck.start,
+          Math.min(endAt(nativeDeck) - 0.1, nativeDeck.start + position)));
         if (wasPlaying) startAudio(nativeDeck);
         else renderPlayer();
       }
@@ -372,8 +376,8 @@
   }
 
   function tick() {
-    if (paused || !active) return;
-    const { audio, hymn } = active;
+    if (paused || starting || !active) return;
+    const { audio } = active;
     const elapsed = audio.currentTime - active.start;
     const remaining = endAt(active) - audio.currentTime;
     if (!audio.seeking && audio.readyState >= 1 && (remaining <= 0.012 || audio.ended)) {
@@ -419,7 +423,34 @@
       audio.src = source.href;
     }
     deck.failed = false;
-    audio.currentTime = deck.start;
+    seekAudio(deck, deck.start);
+  }
+
+  function seekAudio(deck, position) {
+    if (deck.audio.readyState < 1) {
+      deck.pendingSeek = position;
+      return;
+    }
+    deck.pendingSeek = undefined;
+    if (Math.abs(deck.audio.currentTime - position) > 0.01) deck.audio.currentTime = position;
+  }
+
+  function stopStarting() {
+    clearTimeout(startTimer);
+    starting = false;
+  }
+
+  function pausePlayback(message = "Paused", failed = false) {
+    if (!active) return;
+    ++request;
+    stopStarting();
+    paused = true;
+    active.failed = failed;
+    setGain(active, 0);
+    active.audio.pause();
+    setStatus(message);
+    renderPlayer();
+    saveHymnProgress(true);
   }
 
   function prepareNext() {
@@ -429,6 +460,7 @@
 
   function audioFailure(deck, id, error, previous) {
     if (id !== request || active !== deck) return;
+    stopStarting();
     if (previous && previous !== deck && error?.name === "NotAllowedError") {
       // Some mobile browsers grant autoplay permission per element.
       loadHymn(deck.hymn, previous);
@@ -437,40 +469,47 @@
     setGain(deck, 0);
     const blocked = error?.name === "NotAllowedError";
     if (!blocked && deck.clipped) {
-      const elapsed = Math.max(0, deck.audio.currentTime);
+      const elapsed = Math.max(0, deck.pendingSeek ?? deck.audio.currentTime);
       deck.hymn.useRecording = true;
       prepare(deck, deck.hymn);
-      deck.audio.currentTime = Math.min(endAt(deck) - 0.1, deck.start + elapsed);
+      seekAudio(deck, Math.min(endAt(deck) - 0.1, deck.start + elapsed));
       startAudio(deck, previous);
       return;
     }
     if (!blocked && !deck.direct && navigator.serviceWorker?.controller && navigator.onLine) {
-      const position = Math.max(deck.start, deck.audio.currentTime);
+      const position = Math.max(deck.start, deck.pendingSeek ?? deck.audio.currentTime);
       prepare(deck, deck.hymn, true);
-      deck.audio.currentTime = position;
+      seekAudio(deck, position);
       startAudio(deck, previous);
       return;
     }
-    ++request;
-    paused = true;
-    deck.failed = !blocked;
-    deck.audio.pause();
-    setStatus(blocked ? "Tap Play to continue." : "This recording could not play. Tap Play to retry.");
-    renderPlayer();
+    pausePlayback(blocked ? "Tap Play to continue." :
+      "This recording could not play. Tap Play to retry.", !blocked);
   }
 
-  function startAudio(deck, previous) {
+  function startAudio(deck, previous, retriedAbort = false) {
+    stopStarting();
     const id = ++request;
+    starting = true;
     paused = false;
     setStatus("Loading hymn…");
     renderPlayer();
-    deck.audio.play().catch(error => audioFailure(deck, id, error, previous));
-    tick();
+    startTimer = setTimeout(() => audioFailure(deck, id, null, previous), 12000);
+    deck.audio.play().catch(error => {
+      if (id !== request || deck !== active) return;
+      if (error?.name === "AbortError" && !retriedAbort) {
+        startAudio(deck, previous, true);
+        return;
+      }
+      audioFailure(deck, id, error, previous);
+    });
   }
 
   function loadHymn(hymn, reuse, position = 0) {
     const previous = active;
     const deck = reuse || standby;
+    stopStarting();
+    retriedPause = false;
     if (previous) {
       setGain(previous, 0);
       // Keeping the element playing across a seek avoids losing its
@@ -482,7 +521,7 @@
       prepare(deck, hymn);
     }
     if (position > 0) {
-      deck.audio.currentTime = Math.min(endAt(deck) - 0.1, deck.start + position);
+      seekAudio(deck, Math.min(endAt(deck) - 0.1, deck.start + position));
     }
     active = deck;
     resumePoint = null;
@@ -516,17 +555,15 @@
       }
       upcoming = order.slice();
       loadHymn(upcoming.shift());
-    } else if (paused) {
-      if (active.failed || active.audio.error) prepare(active, active.hymn);
+    } else if (paused || (active.audio.paused && !starting)) {
+      if (active.failed || active.audio.error) {
+        const elapsed = Math.max(0, (active.pendingSeek ?? active.audio.currentTime) - active.start);
+        prepare(active, active.hymn);
+        if (elapsed) seekAudio(active, Math.min(endAt(active) - 0.1, active.start + elapsed));
+      }
       startAudio(active);
     } else {
-      ++request;
-      paused = true;
-      setGain(active, 0);
-      active.audio.pause();
-      setStatus("Paused");
-      renderPlayer();
-      saveHymnProgress(true);
+      pausePlayback();
     }
   }
 
@@ -565,15 +602,35 @@
     });
     for (const event of ["loadedmetadata", "seeked", "ratechange"]) {
       deck.audio.addEventListener(event, () => {
+        if (event === "loadedmetadata" && deck.pendingSeek !== undefined) {
+          seekAudio(deck, Math.max(deck.start, Math.min(endAt(deck) - 0.1, deck.pendingSeek)));
+        }
         if (deck !== active) return;
         syncMediaPosition();
         if (event === "seeked") saveHymnProgress(true);
       });
     }
-    deck.audio.addEventListener("ended", () => { if (deck === active && !paused) advance(); });
+    deck.audio.addEventListener("ended", () => {
+      if (deck === active && !paused && deck.audio.ended) advance();
+    });
+    deck.audio.addEventListener("pause", () => {
+      if (deck === active && !paused && !starting && deck.audio.paused &&
+          !deck.audio.ended && !deck.audio.error) {
+        if (!document.hidden && !retriedPause && Date.now() - startedAt < 3000) {
+          retriedPause = true;
+          startAudio(deck);
+        } else {
+          pausePlayback();
+        }
+      }
+    });
     deck.audio.addEventListener("playing", () => {
-      if (deck !== active || paused) return;
-      if (deck.audio.currentTime < deck.start) deck.audio.currentTime = deck.start;
+      if (deck !== active || paused || deck.audio.paused) return;
+      stopStarting();
+      startedAt = Date.now();
+      if (deck.pendingSeek !== undefined || deck.audio.currentTime < deck.start) {
+        seekAudio(deck, deck.pendingSeek ?? deck.start);
+      }
       setStatus(deck.hymn.collection.title);
       tick();
       saveHymnProgress(true);
@@ -582,7 +639,7 @@
       deck.audio.addEventListener(event, () => { if (deck === active) setGain(deck, 0); });
     }
     deck.audio.addEventListener("error", () => {
-      if (deck === active && !paused) audioFailure(deck, request, deck.audio.error);
+      if (deck === active && !paused && deck.audio.error) audioFailure(deck, request, deck.audio.error);
     });
   }
 
@@ -635,8 +692,8 @@
 
   if ("mediaSession" in navigator) {
     for (const [action, handler] of [
-      ["play", () => { if (paused && active) toggle(); }],
-      ["pause", () => { if (!paused) toggle(); }],
+      ["play", () => { if (active && (paused || (active.audio.paused && !starting))) toggle(); }],
+      ["pause", () => { if (!paused) pausePlayback(); }],
       ["nexttrack", advance],
       ["seekto", ({ seekTime }) => seekWithinHymn(seekTime)],
       ["seekbackward", ({ seekOffset }) => seekRelative(-(seekOffset ?? 10))],
